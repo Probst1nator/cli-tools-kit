@@ -130,16 +130,19 @@ def cli_uninstall_self():
 
 
 def cli_uninstall_all(tools: List[discovery.ToolEntry]):
-    from . import mcp_servers
+    from . import claude_hooks, mcp_servers
     removed = 0
     installed = [t for t in tools if install.is_installed(t)]
     print(f"\nUninstalling all {len(installed)} installed tools...")
     harnesses = mcp_servers.present()
+    hook_targets = claude_hooks.present()
     for tool in installed:
         # Only for a tool that is installed, and only a server this kit
         # registered (mcp_servers.apply leaves any other of that name alone).
         if tool.mcp_name:
             mcp_servers.apply(tool.mcp_name, tool.mcp_command, False, harnesses)
+        if tool.claude_hooks:
+            claude_hooks.apply(tool.name, tool.claude_hooks, False, hook_targets)
         if install.is_installed(tool):
             success, output = install.remove_row(tool)
             if success:
@@ -511,6 +514,9 @@ def main():
                         help="With --apply: comma-separated harness keys ('claude', "
                              "'opencode') to register the tools' MCP servers with "
                              "(default: none).")
+    parser.add_argument("--hook-target", metavar="KEYS", default="",
+                        help="With --apply: comma-separated harness keys ('claude') to "
+                             "write the tools' Claude Code hooks into (default: none).")
     parser.add_argument("--startup-time", metavar="RUNS", type=int, nargs="?", const=1,
                         default=0,
                         help="Start the window RUNS times (default 1), each as a new process "
@@ -590,11 +596,14 @@ def main():
         sys.exit(tui_installer.apply_headless(tools, ",".join(args.apply), args.skill_target,
                                               targets=state.SKILL_TARGETS,
                                               mcp_keys=args.mcp_target,
-                                              mcp_targets=state.MCP_TARGETS))
+                                              mcp_targets=state.MCP_TARGETS,
+                                              hook_keys=args.hook_target,
+                                              hook_targets=state.HOOK_TARGETS))
 
     if args.list:
-        from . import mcp_servers, tui_installer
+        from . import claude_hooks, mcp_servers, tui_installer
         harnesses = mcp_servers.present()
+        hook_targets = claude_hooks.present()
         skill_targets = tui_installer.present(tui_installer.skill_targets())
         print(f"\nDiscovered {len(tools)} tools:\n" + "="*60)
         for t in tools:
@@ -619,6 +628,9 @@ def main():
                 have = mcp_servers.registered_with(t.mcp_name, harnesses, t.mcp_command)
                 mcp_info = (f"  MCP {t.mcp_name}: " + ", ".join(h.label for h in have)
                             if have else "")
+            if t.claude_hooks:
+                have = claude_hooks.installed_with(t.name, hook_targets)
+                mcp_info += ("  Hooks: " + ", ".join(h.label for h in have)) if have else ""
             skill_info = f"  Skill {t.skill_name}: {_skill_state(t, skill_targets)}" \
                 if t.skill_name else ""
             print(f" [{status}] {tags_str:<12} {t.category:<12} | {t.name:<25}{alias_info}"
@@ -631,7 +643,8 @@ def main():
         startup_timing.stop("the text screen would open; --startup-time measures the window.")
         sys.exit(tui_installer.run_tui(tools, targets=state.SKILL_TARGETS,
                                        preselect=state.TUI_PRESELECT, title=state.WINDOW_TITLE,
-                                       mcp_targets=state.MCP_TARGETS))
+                                       mcp_targets=state.MCP_TARGETS,
+                                       hook_targets=state.HOOK_TARGETS))
     if not gui_installer._HAVE_TK:
         if host.IS_WINDOWS:
             sys.exit("tkinter is not available in this Python; use --tui for "
@@ -657,6 +670,7 @@ def run(*, identity: Optional[InstallerIdentity] = None,
         check_reconcile_shortcuts: Optional[bool] = None,
         skill_targets: Optional[List] = None, tui_preselect: Optional[bool] = None,
         plugin_targets: Optional[List] = None, mcp_targets: Optional[List] = None,
+        hook_targets: Optional[List] = None,
         autostart_check_desktop_name: Optional[str] = None,
         check_log_name: Optional[str] = None, check_state_name: Optional[str] = None,
         self_desktop_file: Optional[str] = None, self_desktop_name: Optional[str] = None,
@@ -696,6 +710,8 @@ def run(*, identity: Optional[InstallerIdentity] = None,
     skill and MCP server can go to (``tui_installer.SkillTarget``,
     ``mcp_servers.McpTarget``). Without them the kit uses its built-in Claude
     Code and opencode targets, each where the host has that harness.
+    ``hook_targets`` lists where a tool's Claude Code hooks can be written
+    (``claude_hooks.HookTarget``); without it, ``~/.claude/settings.json``.
 
     ``prune`` adds directory names the default wider walk never enters, on top
     of ``DISCOVERY_PRUNE``. It does nothing when a wrapper passes its own
@@ -746,6 +762,8 @@ def run(*, identity: Optional[InstallerIdentity] = None,
         state.PLUGIN_TARGETS = list(plugin_targets)
     if mcp_targets is not None:
         state.MCP_TARGETS = list(mcp_targets)
+    if hook_targets is not None:
+        state.HOOK_TARGETS = list(hook_targets)
     if autostart_check_desktop_name is not None:
         state.AUTOSTART_CHECK_DESKTOP_NAME = autostart_check_desktop_name
     if check_log_name is not None:

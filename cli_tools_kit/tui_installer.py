@@ -30,12 +30,14 @@ only chooses where a newly ticked server is added: like the window, Apply
 updates an outdated command and removes an unticked server on every harness
 that has the name. A skill directory that a tool's own ``--install`` creates
 in ``~/.claude/skills`` is removed again when the claude target is not chosen
-for that tool.
+for that tool. A tool that advertises ``claude_hooks`` gets a Hook box that
+works like the MCP box, with the targets in :func:`claude_hooks.targets`; the
+line under the description shows the commands the hooks run.
 
 Keys
 ----
 ``Up``/``Down`` or ``j``/``k`` move, ``Space`` ticks Install, ``s`` ticks
-Skill, ``m`` ticks MCP, ``1``..``9`` tick a target, ``a``/``n`` tick all/none,
+Skill, ``m`` ticks MCP, ``h`` ticks Hook, ``1``..``9`` tick a target, ``a``/``n`` tick all/none,
 ``Enter`` applies, ``q`` quits.
 """
 
@@ -55,7 +57,7 @@ from dataclasses import dataclass, field
 from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Set, Tuple
 
 from . import gui_installer as gi
-from . import host, mcp_servers, skills, state, upgrade
+from . import claude_hooks, host, mcp_servers, skills, state, upgrade
 from .gui_installer import ToolEntry
 
 
@@ -400,6 +402,8 @@ class Row:
     skill: bool
     mcp: bool = False
     mcp_was: bool = False   # the MCP box's state at the start (or after the last Apply)
+    hook: bool = False
+    hook_was: bool = False  # the same for the Hook box
 
     @property
     def has_skill(self) -> bool:
@@ -409,10 +413,15 @@ class Row:
     def has_mcp(self) -> bool:
         return bool(self.tool.mcp_name and self.tool.mcp_command)
 
+    @property
+    def has_hook(self) -> bool:
+        return bool(self.tool.claude_hooks)
+
 
 def default_rows(tools: List[ToolEntry], preselect: Optional[bool] = None,
                  skill_installed: Optional[Callable[[ToolEntry], bool]] = None,
-                 mcp_targets: Optional[List[mcp_servers.McpTarget]] = None) -> List[Row]:
+                 mcp_targets: Optional[List[mcp_servers.McpTarget]] = None,
+                 hook_targets: Optional[List[claude_hooks.HookTarget]] = None) -> List[Row]:
     """Initial tick state.
 
     ``preselect=None`` ticks everything on a host where none of the tools is
@@ -422,7 +431,8 @@ def default_rows(tools: List[ToolEntry], preselect: Optional[bool] = None,
     one plugin, and installing one disables the others. MCP always mirrors
     the host (any of *mcp_targets*): a registered server starts with every
     session of its harness, so nothing ticks it by default. ``mcp_was``
-    records that state for :func:`plan`.
+    records that state for :func:`plan`. Hook does the same with
+    *hook_targets*: a hook runs in every session.
     """
     installed = [gi.is_installed(t) for t in tools]
     if preselect is None:
@@ -436,26 +446,32 @@ def default_rows(tools: List[ToolEntry], preselect: Optional[bool] = None,
         mcp = (bool(tool.mcp_name and tool.mcp_command)
                and bool(mcp_servers.registered_with(tool.mcp_name, mcp_targets or [],
                                                 tool.mcp_command)))
-        rows.append(Row(tool, want, skill, mcp, mcp_was=mcp))
+        hook = bool(tool.claude_hooks) and bool(
+            claude_hooks.installed_with(tool.name, hook_targets or []))
+        rows.append(Row(tool, want, skill, mcp, mcp_was=mcp, hook=hook, hook_was=hook))
     return rows
 
 
 class Step(NamedTuple):
-    kind: str       # install | update | remove | skill_install | skill_remove | mcp_install | mcp_remove | mcp_foreign
+    kind: str       # install | update | remove | skill_install | skill_remove | mcp_install | mcp_remove | mcp_foreign | hook_*
     tool: ToolEntry
-    target: Optional[object] = None     # a SkillTarget, or an McpTarget for mcp_*
+    target: Optional[object] = None     # a SkillTarget, McpTarget for mcp_*, HookTarget for hook_*
+    add_missing: bool = True            # hook_*: may a target without the hooks get them?
 
 
 def plan(rows: List[Row], targets: List[SkillTarget], active: Set[str],
          mcp_targets: Optional[List[mcp_servers.McpTarget]] = None,
-         mcp_active: Optional[Set[str]] = None) -> List[Step]:
+         mcp_active: Optional[Set[str]] = None,
+         hook_targets: Optional[List[claude_hooks.HookTarget]] = None,
+         hook_active: Optional[Set[str]] = None) -> List[Step]:
     """What Apply would do, in order: tools, then skills per active target, then
-    MCP servers.
+    MCP servers, then hooks.
 
     An MCP server is added to the active targets only when its box was ticked
     since the start (``row.mcp_was`` false), as in the window. An outdated
     command is replaced, and an unticked server removed, on every target that
     has the name. A box that started unticked and still is changes nothing.
+    Hooks follow the same rules (:func:`claude_hooks.needs_change`).
     """
     steps: List[Step] = []
     for row in rows:
@@ -491,6 +507,19 @@ def plan(rows: List[Row], targets: List[SkillTarget], active: Set[str],
             todo = mcp_servers.action(have, argv, row.mcp, add_missing, ours)
             if todo in ("install", "remove", "foreign"):
                 steps.append(Step(f"mcp_{todo}", row.tool, target))
+    for row in rows:
+        if not row.has_hook or (row.hook and not row.install) or not (row.hook or row.hook_was):
+            continue
+        for target in hook_targets or []:
+            add_missing = not row.hook_was and target.key in (hook_active or set())
+            try:
+                todo = claude_hooks.needs_change(row.tool.name, row.tool.claude_hooks,
+                                                 row.hook, target, add_missing)
+            except Exception:  # an unreadable config is left alone
+                continue
+            if todo:
+                steps.append(Step("hook_install" if row.hook else "hook_remove", row.tool,
+                                  target, add_missing))
     return steps
 
 
@@ -527,6 +556,9 @@ def execute(steps: List[Step], log: Callable[[str], None]) -> Dict[str, object]:
             continue
         if step.kind == "mcp_install" and tool.script_path in failed:
             log(f"MCP server {tool.mcp_name} skipped: {tool.name} did not install")
+            continue
+        if step.kind == "hook_install" and tool.script_path in failed:
+            log(f"Hooks of {tool.name} skipped: {tool.name} did not install")
             continue
         # PROTOCOL.md lets a tool's --install write ~/.claude/skills/<name> by
         # itself. When that directory did not exist before and no step asks for
@@ -576,6 +608,14 @@ def execute(steps: List[Step], log: Callable[[str], None]) -> Dict[str, object]:
                            if adding else mcp_servers.uninstall_on(target, tool.mcp_name))
             except (mcp_servers.McpError, OSError, ValueError, subprocess.TimeoutExpired) as exc:
                 ok, out = False, str(exc)
+        elif step.kind in ("hook_install", "hook_remove") and target is not None:
+            adding = step.kind == "hook_install"
+            log(f"Hooks of {tool.name} {'->' if adding else 'removed from'} {target.key}")
+            try:
+                ok, out = claude_hooks.apply_target(tool.name, tool.claude_hooks, adding,
+                                                    target, step.add_missing)
+            except (claude_hooks.HookError, OSError, ValueError) as exc:
+                ok, out = False, str(exc)
         else:  # pragma: no cover - plan() never emits anything else
             continue
         counts[step.kind if ok else "errors"] += 1
@@ -607,7 +647,9 @@ def summary(result: Dict[str, object]) -> str:
                         ("remove", "removed"), ("skill_install", "skills written"),
                         ("skill_remove", "skills removed"),
                         ("mcp_install", "MCP servers registered"),
-                        ("mcp_remove", "MCP servers removed"), ("errors", "errors")):
+                        ("mcp_remove", "MCP servers removed"),
+                        ("hook_install", "hook sets written"),
+                        ("hook_remove", "hook sets removed"), ("errors", "errors")):
         if result.get(kind):
             parts.append(f"{result[kind]} {label}")
     return ", ".join(parts) if parts else "nothing to do"
@@ -633,13 +675,17 @@ def _matches(tool: ToolEntry, name: str) -> bool:
 
 def apply_headless(tools: List[ToolEntry], names: str, target_keys: str = "claude",
                    targets: Optional[List[SkillTarget]] = None, mcp_keys: str = "",
-                   mcp_targets: Optional[List[mcp_servers.McpTarget]] = None) -> int:
-    """``--apply NAMES [--skill-target KEYS] [--mcp-target KEYS]``: install the
-    named tools and their skills without a screen, and register their MCP
-    servers with the harnesses in *mcp_keys* (none by default). Tools not named
-    are left as they are. Returns 0, 1 on errors, 2 on an unknown name."""
+                   mcp_targets: Optional[List[mcp_servers.McpTarget]] = None,
+                   hook_keys: str = "",
+                   hook_targets: Optional[List[claude_hooks.HookTarget]] = None) -> int:
+    """``--apply NAMES [--skill-target KEYS] [--mcp-target KEYS] [--hook-target KEYS]``:
+    install the named tools and their skills without a screen, register their
+    MCP servers with the harnesses in *mcp_keys* and write their hooks into the
+    harnesses in *hook_keys* (none of either by default). Tools not named are
+    left as they are. Returns 0, 1 on errors, 2 on an unknown name."""
     targets = list(targets) if targets is not None else skill_targets()
     mcp_targets = list(mcp_targets) if mcp_targets is not None else mcp_servers.targets()
+    hook_targets = list(hook_targets) if hook_targets is not None else claude_hooks.targets()
     wanted = [n.strip() for n in names.split(",") if n.strip()]
     if wanted == ["all"]:
         # Plugin rows exclude each other, so "all" leaves them to be named. A
@@ -668,10 +714,18 @@ def apply_headless(tools: List[ToolEntry], names: str, target_keys: str = "claud
         print(f"Unknown MCP target(s) {sorted(unknown)}. Known: "
               f"{[t.key for t in mcp_targets]}", file=sys.stderr)
         return 2
+    hkeys = {k.strip() for k in hook_keys.split(",") if k.strip()} - {"none"}
+    unknown = hkeys - {t.key for t in hook_targets}
+    if unknown:
+        print(f"Unknown hook target(s) {sorted(unknown)}. Known: "
+              f"{[t.key for t in hook_targets]}", file=sys.stderr)
+        return 2
     rows = [Row(t, True, bool(t.skill_name) and bool(keys),
-                bool(t.mcp_name and t.mcp_command) and bool(mkeys)) for t in chosen]
-    # Only the targets in mkeys are touched: without --mcp-target, none.
-    steps = plan(rows, targets, keys, [t for t in mcp_targets if t.key in mkeys], mkeys)
+                bool(t.mcp_name and t.mcp_command) and bool(mkeys),
+                hook=bool(t.claude_hooks) and bool(hkeys)) for t in chosen]
+    # Only the targets in mkeys and hkeys are touched: without the flags, none.
+    steps = plan(rows, targets, keys, [t for t in mcp_targets if t.key in mkeys], mkeys,
+                 [t for t in hook_targets if t.key in hkeys], hkeys)
     if not steps:
         print("Nothing to do: already installed.")
         return 0
@@ -694,6 +748,7 @@ SORT_COLUMNS = (
     ("inst", True),
     ("skill", True),
     ("mcp", True),
+    ("hook", True),
     ("handle", False),
     ("status", True),
 )
@@ -742,6 +797,8 @@ def sort_rows(rows: Sequence[Row], col: Optional[str], descending: bool,
             return (2 if r.skill else 1) if r.has_skill else 0
         if col == "mcp":
             return (2 if r.mcp else 1) if r.has_mcp else 0
+        if col == "hook":
+            return (2 if r.hook else 1) if r.has_hook else 0
         if col == "handle":
             return _row_handle(r.tool).casefold()
         if col == "status":
@@ -760,6 +817,8 @@ class _State:
     title: str
     mcp_targets: List[mcp_servers.McpTarget] = field(default_factory=list)
     mcp_active: Set[str] = field(default_factory=set)
+    hook_targets: List[claude_hooks.HookTarget] = field(default_factory=list)
+    hook_active: Set[str] = field(default_factory=set)
     cursor: int = 0
     status: Dict[int, str] = field(default_factory=dict)   # row index -> label
     log: List[str] = field(default_factory=list)
@@ -806,6 +865,9 @@ class _State:
                 row.mcp_was = mcp_servers.box_state(
                     row.tool.mcp_name, self.mcp_targets, row.tool.mcp_command,
                     row.mcp and gi.is_installed(row.tool))
+            if row.has_hook:
+                row.hook_was = bool(claude_hooks.installed_with(row.tool.name,
+                                                                self.hook_targets))
 
 
 def _worker(steps: List[Step], events: "queue.Queue",
@@ -837,6 +899,13 @@ def _upgrade_worker(items, tools: List[ToolEntry], events: "queue.Queue") -> Non
     events.put(("upgraded", result))
 
 
+def hook_line(tool: ToolEntry) -> str:
+    """What a row's hooks run, for the line under the description; "" without hooks."""
+    if not tool.claude_hooks:
+        return ""
+    return "Hook " + " | ".join(spec.label() for spec in tool.claude_hooks)
+
+
 def _fit(text: str, width: int) -> str:
     if width <= 0:
         return ""
@@ -860,7 +929,7 @@ def _draw(scr, st: _State) -> None:
     scr.erase()
     height, width = scr.getmaxyx()
     _put(scr, 0, 1, st.title, curses.A_BOLD)
-    _put(scr, 1, 1, "Space install   s skill   m MCP   1-9 target   a all   n none   "
+    _put(scr, 1, 1, "Space install   s skill   m MCP   h hook   1-9 target   a all   n none   "
                     "o/O sort   Enter apply   " + ("u upgrade   " if st.upgrades else "") + "q quit",
          curses.A_DIM)
     tline = "Skills go to:"
@@ -876,6 +945,14 @@ def _draw(scr, st: _State) -> None:
             mline += f"   [{tick}] {i} {target.label}"
         _put(scr, top, 1, mline)
         top += 1
+    if st.hook_targets and any(r.has_hook for r in st.rows):
+        hline = "Hooks go to:"
+        first_key = len(st.targets) + len(st.mcp_targets) + 1
+        for i, target in enumerate(st.hook_targets, start=first_key):
+            tick = "x" if target.key in st.hook_active else " "
+            hline += f"   [{tick}] {i} {target.label}"
+        _put(scr, top, 1, hline)
+        top += 1
     _put(scr, top, 1, "─" * (width - 2))
     name_w = max(12, min(28, max((len(r.tool.name) for r in st.rows), default=12)))
     arrow = "▼" if st.sort_desc else "▲"
@@ -885,13 +962,16 @@ def _draw(scr, st: _State) -> None:
         return f"{lbl:<{col_w}}" if col_w else lbl
 
     header = (f"  {_hdr('inst', 'Inst', 5)} {_hdr('skill', 'Skill', 6)} {_hdr('mcp', 'MCP', 4)} "
-              f"{_hdr('tool', 'Tool', name_w)}  {_hdr('handle', 'Alias / shortcut', 20)}  "
+              f"{_hdr('hook', 'Hook', 5)} {_hdr('tool', 'Tool', name_w)}  {_hdr('handle', 'Alias / shortcut', 20)}  "
               f"{_hdr('status', 'Status')}")
     _put(scr, top + 1, 1, header, curses.A_UNDERLINE)
 
-    log_lines = max(3, min(10, height - 8 - len(st.rows)))
+    # One line under the list for the description, and one more for the
+    # commands a hook row runs, so the user sees them before Apply.
+    detail = 2 if any(r.has_hook for r in st.rows) else 1
+    log_lines = max(3, min(10, height - 7 - detail - len(st.rows)))
     list_top = top + 2
-    list_height = max(1, height - list_top - log_lines - 2)
+    list_height = max(1, height - list_top - log_lines - 1 - detail)
     first = max(0, st.cursor - list_height + 1) if st.cursor >= list_height else 0
     for shown, i in enumerate(range(first, min(len(st.rows), first + list_height))):
         row = st.rows[i]
@@ -903,15 +983,19 @@ def _draw(scr, st: _State) -> None:
             skill = "   "
         mcp = ("[x]" if row.mcp else "[ ]") if row.has_mcp else "   "
         handle = _row_handle(tool)
-        line = (f"{inst}   {skill}    {mcp}  {_fit(tool.name, name_w):<{name_w}}  "
+        hook = ("[x]" if row.hook else "[ ]") if row.has_hook else "   "
+        line = (f"{inst}   {skill}    {mcp}  {hook}   {_fit(tool.name, name_w):<{name_w}}  "
                 f"{_fit(handle, 20):<20}  {st.status.get(i, '')}")
         attr = curses.A_REVERSE if i == st.cursor and not st.busy else 0
         _put(scr, list_top + shown, 1, (">" if i == st.cursor else " ") + line, attr)
     if st.rows and st.cursor < len(st.rows):
         desc = st.rows[st.cursor].tool.description
         _put(scr, list_top + list_height, 1, _fit(desc, width - 3), curses.A_DIM)
+        if detail > 1:
+            _put(scr, list_top + list_height + 1, 1,
+                 _fit(hook_line(st.rows[st.cursor].tool), width - 3), curses.A_DIM)
 
-    log_top = list_top + list_height + 1
+    log_top = list_top + list_height + detail
     label = " working… " if st.busy else (f" done: {summary(st.result)} " if st.result else " log ")
     _put(scr, log_top, 1, "─" * 3 + label + "─" * max(0, width - 6 - len(label)))
     for shown, line in enumerate(st.log[-(log_lines - 1):] if log_lines > 1 else []):
@@ -982,6 +1066,7 @@ def _loop(scr, st: _State) -> None:
             row.install = not row.install
             row.skill = row.install and row.has_skill
             row.mcp = row.mcp and row.install
+            row.hook = row.hook and row.install
         elif ch == ord("s") and st.rows:
             row = st.rows[st.cursor]
             if row.install and row.has_skill:
@@ -990,6 +1075,10 @@ def _loop(scr, st: _State) -> None:
             row = st.rows[st.cursor]
             if row.install and row.has_mcp:
                 row.mcp = not row.mcp
+        elif ch == ord("h") and st.rows:
+            row = st.rows[st.cursor]
+            if row.install and row.has_hook:
+                row.hook = not row.hook
         elif ord("1") <= ch <= ord("9"):
             idx = ch - ord("1")
             if idx < len(st.targets):
@@ -997,13 +1086,16 @@ def _loop(scr, st: _State) -> None:
             elif idx - len(st.targets) < len(st.mcp_targets):
                 key = st.mcp_targets[idx - len(st.targets)].key
                 st.mcp_active.symmetric_difference_update({key})
+            elif idx - len(st.targets) - len(st.mcp_targets) < len(st.hook_targets):
+                key = st.hook_targets[idx - len(st.targets) - len(st.mcp_targets)].key
+                st.hook_active.symmetric_difference_update({key})
         elif ch == ord("a"):
             for row in st.rows:
                 if not row.tool.source_repo:     # a listed repo is picked by name, not by "all"
                     row.install, row.skill = True, row.has_skill
         elif ch == ord("n"):
             for row in st.rows:
-                row.install = row.skill = row.mcp = False
+                row.install = row.skill = row.mcp = row.hook = False
         elif ch == ord("o"):
             st.sort_col, st.sort_desc = cycle_sort_column(st.sort_col)
             st.apply_sort()
@@ -1021,7 +1113,8 @@ def _loop(scr, st: _State) -> None:
                              args=(items, [row.tool for row in st.rows], st.events),
                              daemon=True).start()
         elif ch in (curses.KEY_ENTER, 10, 13, ord("i")):
-            steps = plan(st.rows, st.targets, st.active, st.mcp_targets, st.mcp_active)
+            steps = plan(st.rows, st.targets, st.active, st.mcp_targets, st.mcp_active,
+                         st.hook_targets, st.hook_active)
             if not steps:
                 st.log.append("Nothing to do.")
                 continue
@@ -1033,7 +1126,8 @@ def _loop(scr, st: _State) -> None:
 
 def run_tui(tools: List[ToolEntry], *, targets: Optional[List[SkillTarget]] = None,
             preselect: Optional[bool] = None, title: str = "Tools installer",
-            mcp_targets: Optional[List[mcp_servers.McpTarget]] = None) -> int:
+            mcp_targets: Optional[List[mcp_servers.McpTarget]] = None,
+            hook_targets: Optional[List[claude_hooks.HookTarget]] = None) -> int:
     """Open the screen. Returns 0, or 1 when the last Apply reported errors."""
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         print("The text installer needs an interactive terminal. "
@@ -1052,13 +1146,17 @@ def run_tui(tools: List[ToolEntry], *, targets: Optional[List[SkillTarget]] = No
     targets = list(targets) if targets is not None else skill_targets()
     targets = present(targets) or targets
     mcp_targets = present(list(mcp_targets) if mcp_targets is not None else mcp_servers.targets())
+    hook_targets = present(list(hook_targets) if hook_targets is not None
+                           else claude_hooks.targets())
     rows = default_rows(tools, preselect,
                         skill_installed=targets[0].installed if targets else lambda _t: False,
-                        mcp_targets=mcp_targets)
+                        mcp_targets=mcp_targets, hook_targets=hook_targets)
     st = _State(rows=rows, targets=targets, active={targets[0].key} if targets else set(),
                 title=title,
                 mcp_targets=mcp_targets,
-                mcp_active={mcp_targets[0].key} if mcp_targets else set())
+                mcp_active={mcp_targets[0].key} if mcp_targets else set(),
+                hook_targets=hook_targets,
+                hook_active={hook_targets[0].key} if hook_targets else set())
     st.refresh_status()
     threading.Thread(target=_check_worker, args=(st.events,), daemon=True).start()
     curses.wrapper(lambda scr: _loop(scr, st))

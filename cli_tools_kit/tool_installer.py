@@ -166,6 +166,10 @@ class ToolMetadata:
     # The installer registers it with each agent harness (cli_tools_kit.mcp_servers).
     mcp_name: Optional[str] = None
     mcp_command: Optional[List[str]] = None
+    # Claude Code hooks the tool asks for (PROTOCOL.md § Optional claude_hooks):
+    # a list of {"event", "matcher"?, "command": [argv, absolute paths],
+    # "timeout"?}. The installer writes them (cli_tools_kit.claude_hooks).
+    claude_hooks: Optional[List[dict]] = None
     # With the Icon tag: a copy of the Start Menu shortcut on the Desktop too
     # (PROTOCOL.md § Tags). Windows only; on Linux the app-menu entry is it.
     desktop_shortcut: bool = False

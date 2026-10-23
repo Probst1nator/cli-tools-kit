@@ -196,13 +196,16 @@ def advertise_cache(tmp_path_factory: pytest.TempPathFactory,
 @pytest.fixture(autouse=True)
 def no_real_harnesses(tmp_path_factory: pytest.TempPathFactory,
                       monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Keep the built-in skill and MCP targets off this host's Claude Code and opencode.
+    """Keep the built-in skill, MCP and hook targets off this host's Claude Code and opencode.
 
     opencode's config dir moves to a temp XDG_CONFIG_HOME and its command is
     not found; Claude Code's .claude.json is a temp file and `claude` never
-    runs. A test that wants a harness patches it back in.
+    runs. Every settings.json the hook targets edit lies under
+    ``<xdg>/claude-config/<config dir>``, whatever config dir a target names,
+    and the hook register is a temp file too. A test that wants a harness
+    patches it back in.
     """
-    from cli_tools_kit import mcp_servers, state, tui_installer
+    from cli_tools_kit import claude_hooks, mcp_servers, state, tui_installer
     xdg = tmp_path_factory.mktemp("xdg")
     monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
     monkeypatch.setattr(mcp_servers, "_opencode_exe", lambda: None)
@@ -217,6 +220,16 @@ def no_real_harnesses(tmp_path_factory: pytest.TempPathFactory,
                         lambda: str(xdg / tui_installer.OPENCODE_MARKS_NAME))
     monkeypatch.setattr(tui_installer, "_opencode_legacy_marks_file",
                         lambda: str(xdg / "cache" / tui_installer.OPENCODE_MARKS_NAME))
+
+    real_settings_file = claude_hooks.claude_settings_file
+
+    def settings_file(config_dir: str = "") -> Path:
+        real = real_settings_file(config_dir)
+        return xdg / "claude-config" / real.parent.relative_to(real.anchor) / real.name
+    monkeypatch.setattr(claude_hooks, "claude_settings_file", settings_file)
+    monkeypatch.setattr(claude_hooks, "register_file",
+                        lambda: xdg / claude_hooks.REGISTER_NAME)
+    monkeypatch.setattr(claude_hooks, "_last", {})
 
     def no_claude(args):
         raise mcp_servers.McpError("tests do not run claude")

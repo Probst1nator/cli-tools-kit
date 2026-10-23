@@ -135,6 +135,10 @@ DISCOVERED_TOOLS: Optional[List] = None
 # with (mcp_servers.McpTarget). None = the built-in Claude Code and opencode.
 MCP_TARGETS: Optional[List] = None
 
+# HOOK_TARGETS lists the agent harnesses a tool's Claude Code hooks can be
+# written into (claude_hooks.HookTarget). None = the built-in Claude Code one.
+HOOK_TARGETS: Optional[List] = None
+
 # PLUGIN_TARGETS lists the Claude Code config directories a plugin tool can be
 # installed into (plugins.PluginTarget). None = the default ~/.claude only;
 # discovery lists a plugin once per target (discovery.expand_plugin_targets).

@@ -112,6 +112,7 @@ RIGHT_COLS = (
     ("status", 115),
     ("skill", 65),
     ("mcp", 55),
+    ("hook", 55),
     ("icon", 50),
     ("autostart", 85),
 )
@@ -127,6 +128,7 @@ _COLUMN_TEXTS = {
                "⟳ Skill update", "⟳ Update + skill"),
     "skill": ("Skill ▼",),
     "mcp": ("MCP ▼",),
+    "hook": ("Hook ▼",),
     "icon": ("Icon ▼",),
     "autostart": ("Auto-Start ▼",),
 }
@@ -139,6 +141,7 @@ _SORT_COLUMNS = (
     ("status", "Status", True),
     ("skill", "Skill", True),
     ("mcp", "MCP", True),
+    ("hook", "Hook", True),
     ("icon", "Icon", True),
     ("autostart", "Auto-Start", True),
 )
@@ -172,6 +175,7 @@ _DEBUG_CELL_COLORS = {
     "status": "#0000ff",
     "skill": "#00ff88",
     "mcp": "#88ff00",
+    "hook": "#ff8800",
     "icon": "#ffff00",
     "autostart": "#ff00ff",
 }
@@ -321,11 +325,14 @@ class InstallerApp:
         self.autostart_gears: Dict[str, ttk.Label] = {}  # ⚙ beside the checkbox, for tools with conditions
         self.skill_vars: Dict[str, tk.BooleanVar] = {}      # Per-row "Skill" checkbox (only for tools with skill_name)
         self.mcp_vars: Dict[str, tk.BooleanVar] = {}        # Per-row "MCP" checkbox (only for tools with mcp_name)
+        self.hook_vars: Dict[str, tk.BooleanVar] = {}       # Per-row "Hook" checkbox (only for tools with claude_hooks)
         # Each box's state when the row was built: a box that was already
         # ticked adds no new harness on Apply (_apply_worker).
         self.skill_was: Dict[str, bool] = {}
         self.mcp_was: Dict[str, bool] = {}
+        self.hook_was: Dict[str, bool] = {}
         self._harnesses = None   # (skill targets, MCP targets) this host has; see _targets()
+        self._hook_harnesses = None   # hook targets this host has; see _hook_targets()
         self.status_labels: Dict[str, ttk.Label] = {}
         self.icon_labels: Dict[str, ttk.Label] = {}  # For displaying tool icons
         self.icon_cache: Dict[str, Optional[ImageTk.PhotoImage]] = {}  # Prevent GC
@@ -831,9 +838,12 @@ class InstallerApp:
         self.autostart_gears.clear()
         self.skill_vars.clear()
         self.mcp_vars.clear()
+        self.hook_vars.clear()
         self.skill_was.clear()
         self.mcp_was.clear()
+        self.hook_was.clear()
         self._harnesses = None
+        self._hook_harnesses = None
         icons.clear_cache()
         self.status_labels.clear()
         self.icon_labels.clear()
@@ -1061,7 +1071,8 @@ class InstallerApp:
         # Fixed-width column headers on the shared table grid
         header_cells = self._build_right_cells(right_headers, theme_bg)
         for col_key, text in (("uses", "Uses"), ("status", "Status"),
-                              ("skill", "Skill"), ("mcp", "MCP"), ("icon", "Icon"),
+                              ("skill", "Skill"), ("mcp", "MCP"), ("hook", "Hook"),
+                              ("icon", "Icon"),
                               ("autostart", "Auto-Start")):
             cell = header_cells[col_key]
             cell.configure(cursor="hand2")
@@ -2953,6 +2964,7 @@ class InstallerApp:
             var.trace_add("write", lambda *_a, k=key: self._on_install_var_changed(k))
 
         self._build_mcp_cell(cells["mcp"], tool, key, var)
+        self._build_hook_cell(cells["hook"], tool, key, var)
 
         # Icon column
         icon_frame = cells["icon"]
@@ -3101,6 +3113,7 @@ class InstallerApp:
             var.trace_add("write", lambda *_a, k=key: self._on_install_var_changed(k))
 
         self._build_mcp_cell(cells["mcp"], parent, key, var)
+        self._build_hook_cell(cells["hook"], parent, key, var)
 
         # Icon column
         icon_frame = cells["icon"]
@@ -3690,6 +3703,56 @@ class InstallerApp:
             mcp_var.set(False)
             self.root.bell()  # audible cue that the toggle was refused
 
+    def _hook_targets(self):
+        """The hook targets this host has (the wrapper's ``run(hook_targets=...)``,
+        else the built-in Claude Code one), read once per build."""
+        if self._hook_harnesses is None:
+            from . import claude_hooks
+            self._hook_harnesses = claude_hooks.present()
+        return self._hook_harnesses
+
+    def _build_hook_cell(self, frame, tool: discovery.ToolEntry, key: str,
+                         install_var: "tk.BooleanVar") -> None:
+        """The Hook checkbox, for a tool that advertises Claude Code hooks; else empty.
+
+        Works like the MCP box: it starts ticked when a harness has a hook the
+        installer wrote for this tool, Install does not tick it, and unticking
+        Install unticks it. The tooltip lists the commands the hooks run.
+        """
+        if not tool.claude_hooks:
+            return
+        from . import claude_hooks
+        harnesses = self._hook_targets()
+        hook_var = tk.BooleanVar(value=bool(claude_hooks.installed_with(tool.name, harnesses)))
+        self.hook_vars[key] = hook_var
+        self.hook_was[key] = hook_var.get()
+        hook_var.trace_add("write", self._on_checkbox_changed)
+        hook_var.trace_add("write", lambda *_a, k=key: self._on_hook_var_changed(k))
+        box = ttk.Checkbutton(frame, variable=hook_var, style="Card.TCheckbutton")
+        if not harnesses:
+            box.state(["disabled"])
+        box.pack(expand=True)
+        self._attach_tooltip(box, "Claude Code runs:\n" + "\n".join(
+            spec.label() for spec in tool.claude_hooks))
+        install_var.trace_add("write", lambda *_a, k=key: self._on_install_var_changed_hook(k))
+
+    def _on_install_var_changed_hook(self, key: str) -> None:
+        """Install true → false: set Hook false; nothing happens on the way up."""
+        hook_var = self.hook_vars.get(key)
+        install_var = self.check_vars.get(key)
+        if hook_var is not None and install_var is not None and not install_var.get():
+            hook_var.set(False)
+
+    def _on_hook_var_changed(self, key: str) -> None:
+        """Enforce: Hook cannot be checked while Install is unchecked."""
+        hook_var = self.hook_vars.get(key)
+        install_var = self.check_vars.get(key)
+        if hook_var is None or install_var is None:
+            return
+        if hook_var.get() and not install_var.get():
+            hook_var.set(False)
+            self.root.bell()
+
     def _on_checkbox_changed(self, *_args):
         """Highlight Apply Changes button when any checkbox is toggled."""
         if not self._apply_highlighted:
@@ -3783,6 +3846,13 @@ class InstallerApp:
             from . import mcp_servers
             return 2 if mcp_servers.registered_with(
                 tool.mcp_name, self._targets()[1], tool.mcp_command) else 1
+        if col == "hook":
+            if not tool.claude_hooks:
+                return 0
+            if key in self.hook_vars:
+                return 2 if self.hook_vars[key].get() else 1
+            from . import claude_hooks
+            return 2 if claude_hooks.installed_with(tool.name, self._hook_targets()) else 1
         if col == "icon":
             custom_path = custom_icons.get(key)
             if custom_path and os.path.exists(custom_path):
@@ -4020,20 +4090,23 @@ class InstallerApp:
         autostart_state = {k: v.get() for k, v in self.autostart_vars.items()}
         skill_state = {k: v.get() for k, v in self.skill_vars.items()}
         mcp_state = {k: v.get() for k, v in self.mcp_vars.items()}
+        hook_state = {k: v.get() for k, v in self.hook_vars.items()}
         self._targets()   # read the harnesses here, not in the worker
+        self._hook_targets()
 
         events: queue.Queue = queue.Queue()
         threading.Thread(
             target=self._apply_worker,
             args=(check_state, autostart_state, skill_state, events),
             kwargs={"mcp_state": mcp_state, "skill_was": dict(self.skill_was),
-                    "mcp_was": dict(self.mcp_was)},
+                    "mcp_was": dict(self.mcp_was), "hook_state": hook_state,
+                    "hook_was": dict(self.hook_was)},
             daemon=True,
         ).start()
         self.root.after(50, lambda: self._drain_op_events(events, self._finish_apply_changes))
 
     def _apply_worker(self, check_state, autostart_state, skill_state, events, mcp_state=None,
-                      skill_was=None, mcp_was=None):
+                      skill_was=None, mcp_was=None, hook_state=None, hook_was=None):
         """Background-thread body of _apply_changes.
 
         Runs the blocking install/remove/autostart work off the Tk main thread.
@@ -4047,7 +4120,7 @@ class InstallerApp:
         installed = removed = updated = errors = 0
         autostart_enabled = autostart_disabled = 0
         counts = {"skills_installed": 0, "skills_removed": 0, "mcp_installed": 0,
-                  "mcp_removed": 0, "errors": 0}
+                  "mcp_removed": 0, "hook_installed": 0, "hook_removed": 0, "errors": 0}
         hint_command = None
         # Installing one Claude Code plugin row disables its namesakes, so their
         # state is read once up front; read in the loop, a namesake still ticked
@@ -4193,6 +4266,25 @@ class InstallerApp:
                 counts["mcp_removed"] += done["removed"]
                 counts["errors"] += done["errors"]
 
+            # Claude Code hooks, by the same rules as MCP servers.
+            from . import claude_hooks
+            for tool in self.tools:
+                key = f"{tool.category}_{tool.name}"
+                if not tool.claude_hooks or key not in (hook_state or {}):
+                    continue
+                want_hook = hook_state[key]
+                was_hook = (hook_was or {}).get(key, False)
+                if want_hook and not install.is_installed(tool):
+                    continue
+                if not want_hook and not was_hook:
+                    continue
+                done = claude_hooks.apply(tool.name, tool.claude_hooks, want_hook,
+                                          self._hook_targets(), add_missing=not was_hook,
+                                          log=log)
+                counts["hook_installed"] += done["installed"]
+                counts["hook_removed"] += done["removed"]
+                counts["errors"] += done["errors"]
+
             if removed or counts["skills_removed"] or counts["mcp_removed"]:
                 install.prune_repos(self.tools)
             install.refresh_desktop_database()
@@ -4211,6 +4303,8 @@ class InstallerApp:
                 "skills_removed": counts["skills_removed"],
                 "mcp_installed": counts["mcp_installed"],
                 "mcp_removed": counts["mcp_removed"],
+                "hook_installed": counts["hook_installed"],
+                "hook_removed": counts["hook_removed"],
                 "hint_command": hint_command,
             }))
 
@@ -4256,7 +4350,7 @@ class InstallerApp:
 
     def _finish_apply_changes(self, result):
         """Main-thread finalize after an _apply_changes worker completes."""
-        from . import mcp_servers
+        from . import claude_hooks, mcp_servers
         icons.clear_cache()
         # Installing one Claude Code plugin row can disable another; untick it
         # so the next Apply does not switch it back on.
@@ -4274,6 +4368,9 @@ class InstallerApp:
                 self.mcp_was[key] = mcp_servers.box_state(
                     tool.mcp_name, self._targets()[1], tool.mcp_command,
                     bool(var is not None and var.get() and install.is_installed(tool)))
+            if key in self.hook_was:
+                self.hook_was[key] = bool(claude_hooks.installed_with(tool.name,
+                                                                      self._hook_targets()))
         self._update_status_labels()
         if self._sort_col is not None:
             self._update_sort_headers()
@@ -4291,6 +4388,9 @@ class InstallerApp:
         mcp_changes = result.get("mcp_installed", 0) + result.get("mcp_removed", 0)
         if mcp_changes:
             summary += f", {mcp_changes} MCP changes"
+        hook_changes = result.get("hook_installed", 0) + result.get("hook_removed", 0)
+        if hook_changes:
+            summary += f", {hook_changes} hook changes"
         if errors:
             summary += f", {errors} errors"
         self._log(summary, "warning" if errors else "success")

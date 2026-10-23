@@ -241,6 +241,7 @@ Keyword-only; every argument defaults to `None`, meaning "leave the default".
 | `check_reconcile_shortcuts` | `True` | Whether `--check` also reinstalls drifted shortcuts and removes orphaned ones (their tool's `main.py` is gone). Set `False` when your tools' `--install` has side effects unsafe for a login hook, making `--check` skill-only. |
 | `skill_targets` | `[claude_target(), opencode_target()]` | Where the text screen can register a skill (`tui_installer.SkillTarget`); the user picks — see "The text screen" below. The window always uses the built-in Claude Code and opencode targets, each where the host has it. |
 | `mcp_targets` | `[claude_code_target(), opencode_target()]` | The agent harnesses a tool's MCP server can be registered with (`mcp_servers.McpTarget`), in the window and on the text screen. See PROTOCOL.md § Optional `mcp_name`. |
+| `hook_targets` | `[claude_code_target()]` | Where a tool's Claude Code hooks can be written (`claude_hooks.HookTarget`), in the window and on the text screen. See PROTOCOL.md § Optional `claude_hooks`. |
 | `tui_preselect` | `None` | Initial ticks on the text screen: `None` ticks everything on a host with nothing installed yet and otherwise mirrors the host; `True`/`False` force one or the other. |
 | `window_title` | identity's title | GUI window title. |
 | `self_desktop_file`, `self_desktop_name`, `self_desktop_icon` | identity's | The manager's own shortcut. |
@@ -329,7 +330,7 @@ any of this, so the login check stays network-free.
 Without a display (`DISPLAY`/`WAYLAND_DISPLAY` unset: SSH, WSL, a server) or
 without `python3-tk`, `run()` opens a curses screen instead of the tkinter
 window; `--tui` and `--gui` force either. Same rows, same Apply: `Space` ticks
-Install, `s` ticks Skill, `m` ticks MCP, `a`/`n` tick all or none, `Enter`
+Install, `s` ticks Skill, `m` ticks MCP, `h` ticks Hook, `a`/`n` tick all or none, `Enter`
 applies, `u` upgrades when an upgrade is offered, `q` quits.
 On a host where none of the tools is installed yet every row starts ticked.
 
@@ -367,10 +368,12 @@ when it sets a machine up from a pasted prompt:
 
 `--mcp-target KEYS` (`claude`, `opencode`) also registers the named tools' MCP
 servers, and touches no other harness; without it `--apply` registers none.
+`--hook-target claude` does the same for the tools' Claude Code hooks.
 
 `--list` prints every row with its install state. A tool with a skill also
 shows which skill targets have it, by the keys `--skill-target` takes, or "not
-installed"; a tool with an MCP server shows the harnesses it is registered with.
+installed"; a tool with an MCP server shows the harnesses it is registered with,
+and a tool with hooks the harnesses that have them.
 
 The screen calls the engine's `install_tool` / `remove_tool` / skill functions
 by name at run time, so a wrapper that replaced them (to run each tool in its

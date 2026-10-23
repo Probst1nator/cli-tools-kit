@@ -64,6 +64,7 @@ Each dict in the list describes one installable variant of the tool.
 | `claude_marketplace` | str | with `claude_plugin` | — | Where the plugin's marketplace comes from: a GitHub `owner/repo`, a git or https URL, or a local directory. |
 | `mcp_name` | str | no | — | The name of a stdio MCP server the tool brings along. See "Optional `mcp_name`" below. |
 | `mcp_command` | list[str] | with `mcp_name` | — | The argv that starts that server, with absolute paths (e.g. the venv's python and the server script). |
+| `claude_hooks` | list[object] | no | — | Claude Code hooks the tool asks for: `{"event", "matcher"?, "command": [argv], "timeout"?}` each. See "Optional `claude_hooks`" below. |
 | `desktop_shortcut` | bool | no | `False` | With `Icon`: also put a copy of the Start Menu shortcut on the Desktop. Windows only. See "Tags" below. |
 
 All of these are fields of `ToolMetadata`, and `advertise()` emits each optional
@@ -416,6 +417,60 @@ opencode config) and tick the box. Unticking removes the parent's server from ev
 `--uninstall-all` only touches tools that are installed. A box that starts unticked and stays so changes
 nothing, also when a harness config could not be read. On the text screen the
 MCP target line chooses only where a newly ticked server is added.
+
+## Optional `claude_hooks` — Claude Code hooks
+
+A tool that wants Claude Code to run one of its commands on a hook event
+advertises the hooks:
+
+```python
+ToolMetadata(..., claude_hooks=[
+    {"event": "SessionStart",
+     "command": [sys.executable, os.path.realpath(__file__), "--session-start"]},
+])
+```
+
+Each item has:
+
+| Key | Type | Required | Meaning |
+|---|---|---|---|
+| `event` | str | yes | A Claude Code hook event: `SessionStart`, `SessionEnd`, `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Notification`, `Stop`, `SubagentStop`, `PreCompact` and the others in Claude Code's hooks reference. Other names are dropped. |
+| `matcher` | str | no | The matcher of the hook group, e.g. a tool name for `PreToolUse` or `startup` for `SessionStart`. Without it the hook runs on every occurrence. |
+| `command` | list[str] | yes | The argv, with absolute paths: Claude Code runs it from the session's directory. The parent joins it into one shell command with `shlex.join`. |
+| `timeout` | int | no | Seconds before Claude Code cancels the command. Without it, Claude Code's default. |
+
+Compliant parents show a per-row **Hook** checkbox. Its tooltip (the window) or
+the line under the description (the text screen) shows the commands, so the
+user sees what will run before Apply. cli-tools-kit has one harness built in:
+Claude Code's user settings, the `hooks` object of `~/.claude/settings.json`.
+Claude Code has no command that adds a hook, so the parent edits the file:
+
+- It changes only `hooks` and keeps every other key and the key order.
+- It writes a temp file in the same directory and renames it over the old one,
+  with the old file's mode. A symlinked file stays a symlink.
+- Before its first write it saves `settings.json.cli-tools-kit.bak` next to it.
+- Each hook goes into a group of its own, `{"matcher"?, "hooks": [...]}`.
+- A file that is not valid JSON, or whose `hooks` is not an object, is left
+  unchanged and the Apply reports an error.
+- An inherited `CLAUDE_CONFIG_DIR` is ignored, as for MCP servers and plugins.
+  A wrapper that wants another config directory passes
+  `run(hook_targets=[claude_hooks.claude_code_target("~/.claude-work", key="work")])`.
+
+A hook entry has no field that says who wrote it. The parent keeps a register
+in its config directory (`~/.config/<slug>/claude_hooks.json`): tool name ->
+the hooks it wrote, per target. Unticking removes only the entries that match a
+registered one on event, matcher and command, so a hook written by hand is
+never removed. A hook that is already in the settings but not in the register
+is left alone and not taken over. A registered hook that is no longer in the
+settings shows as not installed and leaves the register on the next Apply.
+
+The box works like the MCP box. Ticking Install does not tick Hook, since a
+hook runs in every session. A box that starts ticked adds no new harness on
+Apply. When the advertised command changes (the tool moved), the next Apply
+replaces the old entry. Installing twice writes nothing the second time.
+`--check` never touches hooks. Without a screen, `--apply NAMES --hook-target
+claude` writes the named tools' hooks; without `--hook-target`, `--apply`
+writes none.
 
 ## Claude Code plugins (`claude_plugin`)
 

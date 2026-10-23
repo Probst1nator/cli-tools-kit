@@ -11,6 +11,7 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from typing import Dict, List, NamedTuple, Optional, Tuple
 
+from . import claude_hooks
 from . import host
 from . import plugins
 from . import autostart_gate
@@ -45,6 +46,7 @@ class ToolEntry(NamedTuple):
     mcp_name: str = ""             # If non-empty, the tool brings a stdio MCP server of that name; see cli_tools_kit.mcp_servers
     mcp_command: Tuple[str, ...] = ()  # The argv that starts that server (absolute paths); the installer registers it with each harness
     source_repo: str = ""          # Name of a listed repo that is not cloned or installed yet. The row is built from the listing's metadata, script_path is where the clone will go, and picking it clones the repo and installs its tools. See cli_tools_kit.sources.
+    claude_hooks: Tuple["claude_hooks.HookSpec", ...] = ()  # Claude Code hooks the tool asks for; see cli_tools_kit.claude_hooks
 
 
 def _group_label(entry: "ToolEntry") -> str:
@@ -158,6 +160,8 @@ def get_metadata_native(file_path: str, category: str) -> List[ToolEntry]:
                     claude_marketplace=str(item.get("claude_marketplace", "") or ""),
                     mcp_name=mcp_name,
                     mcp_command=mcp_command,
+                    # Invalid hook items are dropped; testing.validate_advertise names them.
+                    claude_hooks=claude_hooks.parse_advertised(item.get("claude_hooks")),
                 ))
     except (subprocess.TimeoutExpired, json.JSONDecodeError, Exception):
         # If a tool fails to advertise, it is ignored.
@@ -251,7 +255,7 @@ def _kit_signature() -> list:
     """ToolEntry's fields and the modules that parse an answer, for a kit
     checkout whose __version__ stays the same across edits."""
     sig: list = [list(ToolEntry._fields)]
-    for module in (__file__, autostart_gate.__file__):
+    for module in (__file__, autostart_gate.__file__, claude_hooks.__file__):
         try:
             st = os.stat(module)
         except OSError:
@@ -263,7 +267,9 @@ def _kit_signature() -> list:
 def _entries_from(rows) -> Optional[List[ToolEntry]]:
     """The ToolEntry list a cache record holds, or None when it does not fit."""
     try:
-        return [ToolEntry(**{**row, "mcp_command": tuple(row.get("mcp_command") or ())})
+        return [ToolEntry(**{**row, "mcp_command": tuple(row.get("mcp_command") or ()),
+                             "claude_hooks": tuple(claude_hooks.HookSpec(*h) for h in
+                                                   row.get("claude_hooks") or ())})
                 for row in rows]
     except (TypeError, AttributeError):
         return None

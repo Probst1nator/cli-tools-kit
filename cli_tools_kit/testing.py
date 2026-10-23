@@ -23,7 +23,7 @@ import subprocess
 import sys
 from typing import List, Optional
 
-from . import host
+from . import claude_hooks, host
 
 # field -> (type, required). Mirrors PROTOCOL.md § Metadata schema.
 FIELDS = {
@@ -50,6 +50,7 @@ FIELDS = {
     "claude_marketplace": (str, False),
     "mcp_name": (str, False),
     "mcp_command": (list, False),
+    "claude_hooks": (list, False),
 }
 TAGS = {"GUI", "CLI", "Icon", "Plugin"}
 SKILL_STATUSES = {"absent", "current", "stale"}
@@ -79,7 +80,8 @@ def validate_advertise(data) -> List[str]:
             if not isinstance(value, kind):
                 errors.append(f"{where}: '{field}' must be {kind.__name__}, "
                               f"got {type(value).__name__}")
-            elif kind is list and not all(isinstance(v, str) for v in value):
+            elif (kind is list and field != "claude_hooks"
+                  and not all(isinstance(v, str) for v in value)):
                 errors.append(f"{where}: '{field}' must be a list of strings")
             elif kind is str and required and not value.strip():
                 errors.append(f"{where}: '{field}' is empty")
@@ -105,6 +107,11 @@ def validate_advertise(data) -> List[str]:
                         and not (posixpath.isabs(v) or ntpath.isabs(v))]
             if relative:
                 errors.append(f"{where}: mcp_command needs absolute paths, got {relative}")
+        hooks = entry.get("claude_hooks")
+        if isinstance(hooks, list):
+            for j, item in enumerate(hooks):
+                for problem in claude_hooks.spec_errors(item):
+                    errors.append(f"{where}: claude_hooks[{j}]: {problem}")
         status = entry.get("skill_status")
         if isinstance(status, str) and status and status not in SKILL_STATUSES:
             errors.append(f"{where}: skill_status must be one of {sorted(SKILL_STATUSES)}")

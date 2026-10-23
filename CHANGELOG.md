@@ -7,6 +7,19 @@ Stability for what counts as the public surface.
 
 ## [Unreleased]
 
+### Added
+
+- Claude Code hooks as a fourth per-tool column, next to Skill, MCP and plugin.
+  A tool advertises `claude_hooks` (event, optional matcher, argv, optional
+  timeout); the window and the text screen show a Hook box with the commands,
+  and Apply writes them into the `hooks` of `~/.claude/settings.json`: only
+  that key, through a temp file and a rename, with a one-time
+  `settings.json.cli-tools-kit.bak`. A register in the installer's config
+  directory records which entries the kit wrote, so hand-written hooks are
+  never removed. New module `claude_hooks` (`HookTarget`, `HookSpec`),
+  `ToolMetadata.claude_hooks`, `ToolEntry.claude_hooks`, `run(hook_targets=)`,
+  `--hook-target` for `--apply`, and checks in `testing.validate_advertise`.
+
 ## [1.8.0] - 2026-12-16
 
 1.7.2 got a changelog section but was never tagged or uploaded to PyPI. Its changes
