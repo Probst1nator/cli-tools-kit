@@ -89,11 +89,13 @@ __all__ = ["Source", "OrgSource", "load_sources", "expand_org_sources",
 # How far below the top-level installer.toml a nested one is still read.
 MAX_NESTING = 1
 
-# Neutralise the ext:: and file:// transports and any hook, so fetching a repo
+# Neutralise the ext:: and file:// transports, any hook and the fsmonitor
+# command a repo-local .git/config can set, so fetching or pulling a repo
 # cannot turn into running code from it.
 GIT_SAFE = ("-c", "protocol.ext.allow=never",
             "-c", "protocol.file.allow=never",
-            "-c", "core.hooksPath=/dev/null")
+            "-c", "core.hooksPath=/dev/null",
+            "-c", "core.fsmonitor=false")
 
 
 @dataclass(frozen=True)

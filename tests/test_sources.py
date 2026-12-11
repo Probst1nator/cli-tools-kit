@@ -987,3 +987,30 @@ org = "acme"
     assert [(s.name, s.path, s.url) for s in expanded] == [
         ("BlogGen", str(fork), None),
         ("manim-kit", None, "https://github.com/acme/manim-kit.git")]
+
+
+# --- git config a repo ships -------------------------------------------------
+
+def test_git_runs_with_fsmonitor_and_hooks_off(tmp_path: Path) -> None:
+    """A .git/config written by another machine must not run a command.
+
+    core.fsmonitor names a program git starts on `status` and `pull`. The
+    program here only writes a marker file.
+    """
+    import shutil as _shutil
+    import subprocess as _sp
+    if _shutil.which("git") is None:
+        pytest.skip("git is not installed")
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _sp.run(["git", "init", "-q", str(repo)], check=True)
+    marker = tmp_path / "ran"
+    script = tmp_path / "fsmonitor.sh"
+    script.write_text(f"#!/bin/sh\ntouch '{marker}'\n")
+    script.chmod(0o755)
+    _sp.run(["git", "-C", str(repo), "config", "core.fsmonitor", str(script)], check=True)
+
+    ok, _out = sources._git("-C", str(repo), "status")
+    assert ok
+    assert not marker.exists()
+    assert "core.fsmonitor=false" in sources.GIT_SAFE and "core.hooksPath=/dev/null" in sources.GIT_SAFE
