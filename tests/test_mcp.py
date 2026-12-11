@@ -228,6 +228,7 @@ def test_apply_adds_new_harnesses_only_when_asked() -> None:
                                      install, uninstall)
     targets = [target(k) for k in "abc"]
     quiet = lambda *_a: None  # noqa: E731
+    mcp_servers.record("c", "esc", ["/old"])     # the kit registered /old there earlier
 
     done = mcp_servers.apply("esc", ARGV, True, targets, add_missing=False, log=quiet)
     assert done == {"installed": 1, "removed": 0, "errors": 0}   # only c, which ran /old
@@ -606,3 +607,70 @@ def test_opencode_skill_target_still_replaces_and_removes_its_own_copy(
     assert target.install(tool)[0]
     assert target.install(tool)[0]               # a copy it made is replaced
     assert target.uninstall(tool)[0] and not (own / "s").exists()
+
+
+# --- a server of the same name that the kit did not register ---------------------------
+
+def _servers(have: Dict[str, List[str]], key: str = "fake") -> mcp_servers.McpTarget:
+    return _fake_target(have)._replace(key=key)
+
+
+def test_a_server_the_user_registered_is_not_replaced_or_removed() -> None:
+    mine = ["/usr/bin/node", "/home/me/my-esc/server.js"]
+    have = {"esc": mine, "other": ["x"]}
+    target = _servers(have)
+    lines: list = []
+    log = lambda msg, tag="info": lines.append(msg)  # noqa: E731
+
+    assert mcp_servers.apply("esc", ARGV, True, [target], log=log) == {
+        "installed": 0, "removed": 0, "errors": 0}
+    assert mcp_servers.apply("esc", ARGV, False, [target], log=log) == {
+        "installed": 0, "removed": 0, "errors": 0}
+    assert have == {"esc": mine, "other": ["x"]}
+    assert any("did not register" in line for line in lines)
+    assert mcp_servers.registered_with("esc", [target], ARGV) == []      # box stays unticked
+    assert mcp_servers.registered_with("esc", [target]) == [target]
+
+
+def test_the_kit_replaces_and_removes_what_it_registered_itself() -> None:
+    have: Dict[str, List[str]] = {}
+    target = _servers(have)
+    old = ["/old/python", "/old/server.py"]
+    assert mcp_servers.apply("esc", old, True, [target], log=lambda *_: None)["installed"] == 1
+    assert mcp_servers.is_ours("fake", "esc", old, ARGV)           # recorded
+    # The tool moved: the command changed. What the kit wrote is replaced.
+    assert mcp_servers.apply("esc", ARGV, True, [target], log=lambda *_: None)["installed"] == 1
+    assert have == {"esc": ARGV}
+    assert mcp_servers.apply("esc", ARGV, False, [target], log=lambda *_: None)["removed"] == 1
+    assert have == {}
+    assert not mcp_servers.is_ours("fake", "esc", old, ARGV)      # forgotten after removal
+
+
+def test_the_command_the_tool_advertises_counts_as_the_kits_even_without_a_record() -> None:
+    have = {"esc": list(ARGV)}
+    assert mcp_servers.apply("esc", ARGV, False, [_servers(have)], log=lambda *_: None)[
+        "removed"] == 1
+
+
+def test_the_text_screen_leaves_a_foreign_server_alone(monkeypatch) -> None:
+    monkeypatch.setattr(gi, "is_installed", lambda t: True)
+    monkeypatch.setattr(gi, "needs_update", lambda t: False)
+    have = {"esc": ["/usr/bin/node", "mine.js"]}
+    target = _servers(have)
+    row = tui.Row(_tool(), install=True, skill=False, mcp=True)
+    assert tui.plan([row], [], set(), [target], {"fake"}) == []
+    row.mcp_was, row.mcp = True, False
+    assert tui.plan([row], [], set(), [target], {"fake"}) == []
+
+
+def test_uninstall_all_touches_only_tools_that_are_installed(monkeypatch, capsys) -> None:
+    from cli_tools_kit import cli, install
+    mine, theirs = _tool("one", mcp="one"), _tool("two", mcp="two")
+    have = {"one": list(ARGV), "two": list(ARGV)}          # the same command, both registered
+    target = _servers(have)
+    monkeypatch.setattr(mcp_servers, "present", lambda targets_=None: [target])
+    monkeypatch.setattr(install, "is_installed", lambda t: t.name == "one")
+    monkeypatch.setattr(install, "remove_tool", lambda t: (True, ""))
+    monkeypatch.setattr(install, "refresh_desktop_database", lambda: None)
+    cli.cli_uninstall_all([mine, theirs])
+    assert have == {"two": ARGV}

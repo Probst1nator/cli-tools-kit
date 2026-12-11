@@ -346,7 +346,8 @@ def default_rows(tools: List[ToolEntry], preselect: Optional[bool] = None,
         want = True if preselect and not tool.claude_plugin else is_in
         skill = bool(tool.skill_name) and (want if preselect else skill_installed(tool))
         mcp = (bool(tool.mcp_name and tool.mcp_command)
-               and bool(mcp_servers.registered_with(tool.mcp_name, mcp_targets or [])))
+               and bool(mcp_servers.registered_with(tool.mcp_name, mcp_targets or [],
+                                                tool.mcp_command)))
         rows.append(Row(tool, want, skill, mcp, mcp_was=mcp))
     return rows
 
@@ -398,8 +399,9 @@ def plan(rows: List[Row], targets: List[SkillTarget], active: Set[str],
             except Exception:  # an unreadable config is left alone
                 continue
             add_missing = not row.mcp_was and target.key in (mcp_active or set())
-            todo = mcp_servers.action(have, argv, row.mcp, add_missing)
-            if todo is not None:
+            ours = have is None or mcp_servers.is_ours(target.key, row.tool.mcp_name, have, argv)
+            todo = mcp_servers.action(have, argv, row.mcp, add_missing, ours)
+            if todo in ("install", "remove"):
                 steps.append(Step(f"mcp_{todo}", row.tool, target))
     return steps
 
@@ -468,8 +470,8 @@ def execute(steps: List[Step], log: Callable[[str], None]) -> Dict[str, object]:
             adding = step.kind == "mcp_install"
             log(f"MCP server {tool.mcp_name} {'->' if adding else 'removed from'} {target.key}")
             try:
-                ok, out = (target.install(tool.mcp_name, list(tool.mcp_command)) if adding
-                           else target.uninstall(tool.mcp_name))
+                ok, out = (mcp_servers.install_on(target, tool.mcp_name, tool.mcp_command)
+                           if adding else mcp_servers.uninstall_on(target, tool.mcp_name))
             except (mcp_servers.McpError, OSError, ValueError, subprocess.TimeoutExpired) as exc:
                 ok, out = False, str(exc)
         else:  # pragma: no cover - plan() never emits anything else
@@ -604,7 +606,8 @@ class _State:
                 self.status[i] = "-"
             if row.has_mcp:
                 row.mcp_was = bool(mcp_servers.registered_with(row.tool.mcp_name,
-                                                               self.mcp_targets))
+                                                               self.mcp_targets,
+                                                               row.tool.mcp_command))
 
 
 def _worker(steps: List[Step], events: "queue.Queue") -> None:

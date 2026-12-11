@@ -3601,7 +3601,8 @@ class InstallerApp:
             return
         from . import mcp_servers
         harnesses = self._targets()[1]
-        mcp_var = tk.BooleanVar(value=bool(mcp_servers.registered_with(tool.mcp_name, harnesses)))
+        mcp_var = tk.BooleanVar(value=bool(mcp_servers.registered_with(
+            tool.mcp_name, harnesses, tool.mcp_command)))
         self.mcp_vars[key] = mcp_var
         self.mcp_was[key] = mcp_var.get()
         mcp_var.trace_add("write", self._on_checkbox_changed)
@@ -4096,8 +4097,8 @@ class InstallerApp:
             if key in self.skill_was:
                 self.skill_was[key] = self._skill_present(tool)
             if key in self.mcp_was:
-                self.mcp_was[key] = bool(mcp_servers.registered_with(tool.mcp_name,
-                                                                     self._targets()[1]))
+                self.mcp_was[key] = bool(mcp_servers.registered_with(
+                    tool.mcp_name, self._targets()[1], tool.mcp_command))
         self._update_status_labels()
         errors = result["errors"]
 

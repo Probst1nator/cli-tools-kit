@@ -403,9 +403,14 @@ The parent never runs `claude mcp list` or `get`, which start every
 registered server. Ticking Install does not tick MCP, since a registered server
 starts with every session of its harness. A box that starts ticked (the server
 is registered with at least one harness) adds no new harness on Apply; only a
-box the user ticks does. A name registered with another command, such as an
-old checkout path, is replaced on the next Apply. Unticking removes the server
-from every harness on the host. A box that starts unticked and stays so changes
+box the user ticks does. The parent keeps a record of the command it registered
+(`mcp-registered.json` in the installer's config directory). A name registered
+with another command that the parent registered earlier, such as an old checkout
+path, is replaced on the next Apply. A server of that name the parent did not
+register, and whose command is not the one the tool advertises, belongs to the
+user: it is left as it is, does not tick the box, and `--uninstall-all` leaves
+it too. Unticking removes the parent's server from every harness on the host.
+`--uninstall-all` only touches tools that are installed. A box that starts unticked and stays so changes
 nothing, also when a harness config could not be read. On the text screen the
 MCP target line chooses only where a newly ticked server is added.
 

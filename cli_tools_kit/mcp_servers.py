@@ -266,9 +266,97 @@ def _safe(fn: Callable, default):
         return default
 
 
-def registered_with(name: str, targets_: List[McpTarget]) -> List[McpTarget]:
-    """The targets that have a server of that name, whatever its command."""
-    return [t for t in targets_ if name in _safe(t.registered, {})]
+# --- what this kit registered ---------------------------------------------------------
+#
+# A server is keyed by name in each harness, and the user can have one of that
+# name from elsewhere. The kit writes down what it registered (per harness and
+# name: the argv) and replaces or removes a server only when the command in the
+# harness is that one, or is the command the tool advertises now. Anything else
+# under the name is the user's and is left alone.
+
+RECORD_NAME = "mcp-registered.json"
+
+
+def _record_file() -> Path:
+    from . import state as kit_state
+    return Path(kit_state.IDENTITY.config_path) / RECORD_NAME
+
+
+def _records() -> Dict[str, List[str]]:
+    try:
+        data = json.loads(_record_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    return {k: [str(a) for a in v] for k, v in data.items() if isinstance(v, list)}
+
+
+def _write_records(records: Dict[str, List[str]]) -> None:
+    path = _record_file()
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps(records, indent=1), encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        pass   # without a record the server counts as foreign and is left alone
+
+
+def record(target_key: str, name: str, argv: Sequence[str]) -> None:
+    """Remember that this kit registered *name* with *argv* on *target_key*."""
+    records = _records()
+    records[f"{target_key}/{name}"] = [str(a) for a in argv]
+    _write_records(records)
+
+
+def forget(target_key: str, name: str) -> None:
+    records = _records()
+    if records.pop(f"{target_key}/{name}", None) is not None:
+        _write_records(records)
+
+
+def is_ours(target_key: str, name: str, have: Optional[List[str]],
+            argv: Sequence[str]) -> bool:
+    """May the kit replace or remove *have*, the command a harness runs as *name*?
+
+    Yes when it is the command this kit registered there, or the one the tool
+    advertises now (that is what the kit would install). An empty *have* (a
+    server the kit could not read) never is.
+    """
+    if not have:
+        return False
+    return have == [str(a) for a in argv] or have == _records().get(f"{target_key}/{name}")
+
+
+def registered_with(name: str, targets_: List[McpTarget],
+                    argv: Optional[Sequence[str]] = None) -> List[McpTarget]:
+    """The targets that have a server of that name.
+
+    With *argv*, only those whose server the kit may manage (:func:`is_ours`):
+    a server of the same name that the user registered does not tick the box.
+    """
+    out = []
+    for t in targets_:
+        have = _safe(t.registered, {}).get(name)
+        if have is not None and (argv is None or is_ours(t.key, name, have, argv)):
+            out.append(t)
+    return out
+
+
+def install_on(target: McpTarget, name: str, argv: Sequence[str]) -> Tuple[bool, str]:
+    """``target.install`` plus the record of what was registered."""
+    ok, out = target.install(name, list(argv))
+    if ok:
+        record(target.key, name, argv)
+    return ok, out
+
+
+def uninstall_on(target: McpTarget, name: str) -> Tuple[bool, str]:
+    ok, out = target.uninstall(name)
+    if ok:
+        forget(target.key, name)
+    return ok, out
 
 
 def _print(msg: str, tag: str = "info") -> None:
@@ -276,19 +364,25 @@ def _print(msg: str, tag: str = "info") -> None:
 
 
 def action(have: Optional[List[str]], argv: List[str], want: bool,
-           add_missing: bool) -> Optional[str]:
-    """What one target needs: ``"install"``, ``"remove"`` or None.
+           add_missing: bool, ours: bool = True) -> Optional[str]:
+    """What one target needs: ``"install"``, ``"remove"``, ``"foreign"`` or None.
 
     *have* is the command the target runs under the name, None when it has
     none. With *want*, a target without the server gets it only when
-    *add_missing*; one that runs another command under that name is always
-    updated. Without *want*, a target that has the name loses it.
+    *add_missing*; one that runs another command under that name is updated
+    when *ours*. Without *want*, a target that has the name loses it when *ours*.
+    ``"foreign"`` is a server of that name the kit did not register: it is left
+    as it is, and the caller says so.
     """
     if want:
         if have == argv or (have is None and not add_missing):
             return None
-        return "install"
-    return "remove" if have is not None else None
+        if have is None or ours:
+            return "install"
+        return "foreign"
+    if have is None:
+        return None
+    return "remove" if ours else "foreign"
 
 
 def apply(name: str, argv: Sequence[str], want: bool, targets_: List[McpTarget], *,
@@ -301,14 +395,22 @@ def apply(name: str, argv: Sequence[str], want: bool, targets_: List[McpTarget],
     counts = {"installed": 0, "removed": 0, "errors": 0}
     for target in targets_:
         try:
-            todo = action(target.registered().get(name), argv, want, add_missing)
+            have = target.registered().get(name)
+            ours = have is None or is_ours(target.key, name, have, argv)
+            todo = action(have, argv, want, add_missing, ours)
             if todo is None:
+                if want and have == argv:
+                    record(target.key, name, argv)   # the command the kit would write
+                continue
+            if todo == "foreign":
+                log(f"MCP server {name} on {target.label} runs another command that "
+                    f"this installer did not register; left as it is", "error")
                 continue
             if todo == "install":
-                ok, out = target.install(name, argv)
+                ok, out = install_on(target, name, argv)
                 kind = "installed"
             else:
-                ok, out = target.uninstall(name)
+                ok, out = uninstall_on(target, name)
                 kind = "removed"
         except (McpError, OSError, ValueError, subprocess.TimeoutExpired) as exc:
             ok, out, kind = False, str(exc), "errors"

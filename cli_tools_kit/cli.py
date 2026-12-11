@@ -132,9 +132,12 @@ def cli_uninstall_self():
 def cli_uninstall_all(tools: List[discovery.ToolEntry]):
     from . import mcp_servers
     removed = 0
-    print(f"\nUninstalling all {len(tools)} tools...")
+    installed = [t for t in tools if install.is_installed(t)]
+    print(f"\nUninstalling all {len(installed)} installed tools...")
     harnesses = mcp_servers.present()
-    for tool in tools:
+    for tool in installed:
+        # Only for a tool that is installed, and only a server this kit
+        # registered (mcp_servers.apply leaves any other of that name alone).
         if tool.mcp_name:
             mcp_servers.apply(tool.mcp_name, tool.mcp_command, False, harnesses)
         if install.is_installed(tool):
@@ -607,7 +610,7 @@ def main():
                 alias_info = f" ({old_alias}→{t.alias})"
             mcp_info = ""
             if t.mcp_name:
-                have = mcp_servers.registered_with(t.mcp_name, harnesses)
+                have = mcp_servers.registered_with(t.mcp_name, harnesses, t.mcp_command)
                 mcp_info = (f"  MCP {t.mcp_name}: " + ", ".join(h.label for h in have)
                             if have else "")
             skill_info = f"  Skill {t.skill_name}: {_skill_state(t, skill_targets)}" \

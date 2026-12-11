@@ -16,6 +16,13 @@ Stability for what counts as the public surface.
   substring.
 
 ### Security
+- MCP servers are replaced or removed only when the command in the harness is
+  the one this kit registered (recorded in `mcp-registered.json` in the
+  installer's config directory) or the one the tool advertises now. A server
+  of the same name that the user registered used to be replaced on install and
+  deleted on untick. `--uninstall-all` also removed servers of tools that were
+  not installed; it now covers installed tools only. The MCP box no longer
+  ticks for a foreign server of the same name.
 - `ROOT_DIR/.env` is read into `state.ENV_FILE_VALUES` and no longer exported
   into `os.environ`. Every tool the installer starts (`--advertise`,
   `--install`, `--install-skill`, including repos it cloned) inherited every
