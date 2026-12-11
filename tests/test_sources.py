@@ -903,8 +903,11 @@ org = "acme"
     roots = engine["discovery_roots"]
     assert roots == [str(tmp_path / "org" / "tools")]       # nothing fetched yet
     engine["pre_discovery"](False)
-    assert roots == [str(tmp_path / "org" / "tools"), str(root / "kept")]
-    assert any("clone" in call for call in git_calls)
+    # A listed repo nobody installed from is a row, not a clone: no git call,
+    # no new root. Picking it is what clones it (tests/test_untrusted_repos.py).
+    assert roots == [str(tmp_path / "org" / "tools")]
+    assert git_calls == []
+    assert [r.name for r in engine["repos"].available_tools()] == ["kept"]
 
 
 # --- local path pins on org-derived names ------------------------------------

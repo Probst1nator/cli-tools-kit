@@ -123,6 +123,8 @@ def _save_aliases(aliases: dict) -> None:
 
 def is_installed(tool: discovery.ToolEntry) -> bool:
     """Check if a tool is installed based on its tags."""
+    if tool.source_repo:
+        return bool(state.REPOS is not None and state.REPOS.installed(tool.source_repo))
     if tool.claude_plugin:
         return plugins.is_enabled(tool.claude_plugin, tool.claude_config_dir)
     has_icon = "Icon" in tool.tags
@@ -143,7 +145,7 @@ def needs_update(tool: discovery.ToolEntry) -> bool:
     Always False for a plugin row: Claude Code updates its own plugins, and
     the paths that act on this (``--check``, ``--update-all``) stay offline.
     """
-    if tool.claude_plugin:
+    if tool.claude_plugin or tool.source_repo:
         return False
     has_icon = "Icon" in tool.tags
     if has_icon:
@@ -202,13 +204,47 @@ def lifecycle_args(tool: discovery.ToolEntry) -> list:
     return []
 
 
+def install_available(tool: discovery.ToolEntry, skip_deps: bool = False) -> tuple[bool, str]:
+    """Pick of a listed repo that is not installed yet: clone it, then install its tools.
+
+    This is the one place a repo from the org listing is cloned and its code
+    first run, and it is reached only because the user chose that row (window,
+    text screen or ``--apply NAME``). The tools found in the clone are then
+    installed one by one through ``install_tool``.
+    """
+    repos = state.REPOS
+    if repos is None:
+        return False, f"{tool.name}: no source to fetch it from"
+    ok, found = repos.fetch(tool.source_repo)
+    if not ok:
+        return False, found
+    tools = discovery.probe_tree(found)
+    if not tools:
+        return False, f"{tool.name}: cloned to {found}, but it holds no tool to install"
+    outputs, all_ok = [f"{tool.name}: cloned to {found}"], True
+    for real in tools:
+        done, out = install_tool(real, skip_deps)
+        all_ok = all_ok and done
+        outputs.append(f"{real.name}: {'installed' if done else 'FAILED'}")
+        if out:
+            outputs.append(out)
+    if all_ok:
+        outputs.append("Restart the installer to see the tools of this repo.")
+    return all_ok, "\n".join(outputs)
+
+
 def install_tool(tool: discovery.ToolEntry, skip_deps: bool = False) -> tuple[bool, str]:
     """Invokes the tool's own --install argument. Returns (success, output).
+
+    A row for a listed repo that is not installed yet (``source_repo``) goes to
+    :func:`install_available` first.
 
     When skip_deps is True, sets TOOLS_INSTALLER_SKIP_DEPS=1 in the child
     environment so the shared ToolInstaller writes the .desktop/alias without
     running 'pip install'. This keeps a shortcut refresh local and network-free.
     """
+    if tool.source_repo:
+        return install_available(tool, skip_deps)
     try:
         cmd = [sys.executable, tool.script_path, "--install"] + lifecycle_args(tool)
         env = os.environ.copy()
@@ -304,7 +340,12 @@ def _apply_hooks(hooks: InstallHooks) -> None:
     """Rebind the module functions every screen looks up at call time."""
     global install_tool, remove_tool, install_skill_for_tool, uninstall_skill_for_tool
     if hooks.install_tool is not None:
-        install_tool = hooks.install_tool
+        hook = hooks.install_tool
+
+        def install_tool(tool, *args, **kwargs):  # noqa: F811 — the hook, behind the repo pick
+            if tool.source_repo:
+                return install_available(tool, *args, **kwargs)
+            return hook(tool, *args, **kwargs)
     if hooks.remove_tool is not None:
         remove_tool = hooks.remove_tool
     if hooks.install_skill is not None:

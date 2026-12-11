@@ -661,7 +661,8 @@ def run(*, identity: Optional[InstallerIdentity] = None,
         self_desktop_icon: Optional[str] = None,
         wm_class: Optional[str] = None, notify_app: Optional[str] = None,
         hooks: Optional[install.InstallHooks] = None,
-        upgrade_repos: Optional[List] = None) -> None:
+        upgrade_repos: Optional[List] = None,
+        repos: Optional[object] = None) -> None:
     """Configure the engine from a thin wrapper and dispatch the standard CLI/GUI.
 
     Every argument maps to a module-level config global; ``None`` leaves the
@@ -681,6 +682,9 @@ def run(*, identity: Optional[InstallerIdentity] = None,
 
     ``upgrade_repos`` lists ``(name, path)`` of the tool repos the upgrade may
     pull; ``sources.run_installer`` fills it with the repos it cloned.
+
+    ``repos`` is the listed-but-not-installed repos (``state.REPOS``);
+    ``sources.run_installer`` sets it.
 
     ``plugin_targets`` lists the Claude Code config directories a plugin tool
     can go into (``plugins.PluginTarget``); each plugin is then offered once
@@ -759,6 +763,8 @@ def run(*, identity: Optional[InstallerIdentity] = None,
         install._apply_hooks(hooks)
     if upgrade_repos is not None:
         state.UPGRADE_REPOS = upgrade_repos
+    if repos is not None:
+        state.REPOS = repos
 
     state._load_env()                 # re-read ROOT_DIR/.env now that ROOT_DIR is final
     state._recompute_check_paths()    # re-derive login-check artifact paths from the names

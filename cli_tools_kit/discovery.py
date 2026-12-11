@@ -44,6 +44,7 @@ class ToolEntry(NamedTuple):
     claude_config_dir: str = ""    # Which Claude Code config dir the row targets ("" = ~/.claude); set by discovery from PLUGIN_TARGETS, not advertised
     mcp_name: str = ""             # If non-empty, the tool brings a stdio MCP server of that name; see cli_tools_kit.mcp_servers
     mcp_command: Tuple[str, ...] = ()  # The argv that starts that server (absolute paths); the installer registers it with each harness
+    source_repo: str = ""          # Name of a listed repo that is not cloned or installed yet. The row is built from the listing's metadata, script_path is where the clone will go, and picking it clones the repo and installs its tools. See cli_tools_kit.sources.
 
 
 def _group_label(entry: "ToolEntry") -> str:
@@ -438,6 +439,19 @@ def _walk_tools_discoverer(root: str) -> List[tuple]:
     return found
 
 
+def probe_tree(path: str) -> List[ToolEntry]:
+    """Every tool under *path*, by probing each with ``--advertise``.
+
+    For a repo the user just picked: it runs that repo's code, so it is called
+    only after that consent.
+    """
+    discoverer = state.DISCOVERER or _walk_tools_discoverer
+    entries: List[ToolEntry] = []
+    for entry_point, category in discoverer(path):
+        entries.extend(get_metadata_native(entry_point, category))
+    return entries
+
+
 def _timed_probe(file_path: str, category: str) -> List[ToolEntry]:
     with startup_timing.probe(file_path):
         return get_metadata_native(file_path, category)
@@ -513,6 +527,10 @@ def discover_tools(run_pre: bool = True) -> List[ToolEntry]:
             tools.extend(entries or [])
     with startup_timing.phase("plugin rows"):
         tools = expand_plugin_targets(tools, state.PLUGIN_TARGETS)
+    # Repos from an org listing that the user has not installed from: rows made
+    # from the listing's own metadata. Nothing of theirs is cloned or run here.
+    if state.REPOS is not None:
+        tools = tools + list(state.REPOS.available_tools())
     # Take note of skills whose installed copy is out of date vs. the tool's
     # bundled version (reported via the --advertise `skill_status` field) and
     # suggest the update. Printed once per discovery so a terminal run surfaces

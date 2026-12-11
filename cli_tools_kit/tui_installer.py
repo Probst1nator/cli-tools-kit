@@ -343,7 +343,7 @@ def default_rows(tools: List[ToolEntry], preselect: Optional[bool] = None,
         skill_installed = lambda tool: gi._skill_installed(tool.skill_name)  # noqa: E731
     rows = []
     for tool, is_in in zip(tools, installed):
-        want = True if preselect and not tool.claude_plugin else is_in
+        want = True if preselect and not tool.claude_plugin and not tool.source_repo else is_in
         skill = bool(tool.skill_name) and (want if preselect else skill_installed(tool))
         mcp = (bool(tool.mcp_name and tool.mcp_command)
                and bool(mcp_servers.registered_with(tool.mcp_name, mcp_targets or [],
@@ -535,8 +535,9 @@ def apply_headless(tools: List[ToolEntry], names: str, target_keys: str = "claud
     mcp_targets = list(mcp_targets) if mcp_targets is not None else mcp_servers.targets()
     wanted = [n.strip() for n in names.split(",") if n.strip()]
     if wanted == ["all"]:
-        # Plugin rows exclude each other, so "all" leaves them to be named.
-        chosen = [t for t in tools if not t.claude_plugin]
+        # Plugin rows exclude each other, so "all" leaves them to be named. A
+        # listed repo that is not installed is cloned only when named.
+        chosen = [t for t in tools if not t.claude_plugin and not t.source_repo]
     else:
         chosen = []
         for name in wanted:
@@ -791,7 +792,8 @@ def _loop(scr, st: _State) -> None:
                 st.mcp_active.symmetric_difference_update({key})
         elif ch == ord("a"):
             for row in st.rows:
-                row.install, row.skill = True, row.has_skill
+                if not row.tool.source_repo:     # a listed repo is picked by name, not by "all"
+                    row.install, row.skill = True, row.has_skill
         elif ch == ord("n"):
             for row in st.rows:
                 row.install = row.skill = row.mcp = False

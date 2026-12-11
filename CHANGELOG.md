@@ -16,6 +16,17 @@ Stability for what counts as the public surface.
   substring.
 
 ### Security
+- A repo from an org listing is no longer cloned and run when the installer
+  starts. Every start (`--list`, `--check`, the window) used to clone every
+  topic-tagged repo of the org and run its `main.py --advertise`, so anyone who
+  could add a repo or topic in the org (or take over a renamed org) ran code on
+  every user's machine. Now such a repo is an "available" row built from the
+  listing (name, description, topics). It is cloned, probed and installed only
+  when the user picks it: the window, the text screen, or `--apply NAME`.
+  `--apply all`, Select All and the first-run preselect leave it out. The pick
+  is remembered in `installed-repos.json` (config directory) and by the
+  shortcuts and aliases it leaves. Repos already installed from keep working.
+  New: `ToolEntry.source_repo`, `run(repos=...)`, `state.REPOS`.
 - The login `--check` (`sources.run_installer`) only looks at repos the user
   has installed from: a repo counts when an installed shortcut or alias of the
   installer runs a script under it. It no longer runs `--advertise` and

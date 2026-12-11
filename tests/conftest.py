@@ -201,6 +201,9 @@ def no_real_harnesses(tmp_path_factory: pytest.TempPathFactory,
     monkeypatch.setattr(mcp_servers, "claude_config_file", lambda: xdg / "claude.json")
     monkeypatch.setattr(mcp_servers, "_last", {})
     monkeypatch.setattr(mcp_servers, "_record_file", lambda: xdg / mcp_servers.RECORD_NAME)
+    from cli_tools_kit import sources
+    monkeypatch.setattr(sources, "_record_file",
+                        lambda identity: xdg / sources.INSTALLED_REPOS_NAME)
     monkeypatch.setattr(tui_installer, "_opencode_marks_file",
                         lambda: str(xdg / tui_installer.OPENCODE_MARKS_NAME))
 

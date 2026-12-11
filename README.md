@@ -469,9 +469,14 @@ exclude = ["alchemy-installer"]           # repo names to skip
 include = ["manim-kit"]                   # allowlist; wins over exclude
 ```
 
-The topic decides what is cloned, and the walker plus the `--advertise` probe
-decide what is a tool: a repo that carries the topic but holds no tool clones,
-advertises nothing and is dropped like any other directory. `org` cannot be
+The topic decides what is offered. A listed repo is not cloned and its code is
+not run when the installer starts, on `--list`, `--check` or in the window.
+Until you install from it, it is a row marked "available", built from the
+listing's own name, description and topics. It is cloned, probed with
+`--advertise` and installed only when you pick that row (window or text screen)
+or name it with `--apply NAME`; `--apply all` and Select All leave it out. The
+choice is remembered, so the repo's tools show up from then on. A repo that is
+picked and holds no tool is dropped like any other directory. `org` cannot be
 combined with `url` or `path`, and an explicit `[[source]]` with the same `name`
 as a listed repo wins, so one tool can be pinned to a fork or a local checkout
 while the rest of the org follows the listing. Archived repos are left out.

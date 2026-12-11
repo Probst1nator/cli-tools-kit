@@ -104,6 +104,12 @@ REFRESH_REPOS = False
 UPGRADE_REPOS: List[Tuple[str, str]] = []
 LAUNCH_ARGV: Optional[List[str]] = None
 
+# REPOS — listed repos the user has not installed from yet, set by
+# sources.run_installer (an object with available_tools(), fetch(name) and
+# installed(name)). discover_tools adds one row per such repo, from the listing's
+# metadata alone; picking one clones the repo (install.install_available).
+REPOS: Optional[object] = None
+
 # CHECK_RECONCILE_SHORTCUTS — login-check policy. When True (tools default) the
 # headless --check also network-free-reinstalls drifted shortcuts via the tool's
 # own --install (skip_deps). A tree whose --install has side effects unsafe for a

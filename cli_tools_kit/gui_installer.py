@@ -3656,7 +3656,11 @@ class InstallerApp:
         self._apply_btn.configure(text="Apply Changes")
 
     def _select_all(self):
-        for var in self.check_vars.values(): var.set(True)
+        # A listed repo that is not installed is cloned and run only when its own box is ticked.
+        listed = {f"{t.category}_{t.name}" for t in self.tools if t.source_repo}
+        for key, var in self.check_vars.items():
+            if key not in listed:
+                var.set(True)
 
     def _select_none(self):
         for var in self.check_vars.values(): var.set(False)

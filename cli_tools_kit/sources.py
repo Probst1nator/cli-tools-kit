@@ -42,8 +42,11 @@ Every clone target must stay inside the root: a name that is absolute or has a
 ``..`` segment is refused.
 
 An entry may name a GitHub organisation instead of one repo. The installer
-lists the org's repos, keeps the ones carrying a topic, and turns each into an
-ordinary source, so everything after that step is unchanged:
+lists the org's repos and keeps the ones carrying a topic. Such a repo is not
+cloned or run at start: until the user installs from it, it is an "available"
+row built from the listing's name, description and topics. Picking that row
+(or ``--apply NAME``) clones it and installs its tools; after that it is an
+ordinary source:
 
     [[source]]
     org     = "AutomatedAlchemy"
@@ -778,6 +781,94 @@ def split_available(expanded: Sequence[Source], trusted: Collection[str]
     return ready, available
 
 
+# The repos the user chose to install from, written when a listed repo is cloned.
+# A repo is also counted from the shortcuts and aliases on the host (see
+# installed_repos); this file adds the ones that left none, such as a tool that
+# only brings a skill or an MCP server.
+INSTALLED_REPOS_NAME = "installed-repos.json"
+
+
+def _record_file(identity) -> Path:
+    return Path(identity.config_path) / INSTALLED_REPOS_NAME
+
+
+def _read_record(identity) -> set:
+    try:
+        data = json.loads(_record_file(identity).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    names = data.get("repos") if isinstance(data, dict) else None
+    return {n for n in names if isinstance(n, str)} if isinstance(names, list) else set()
+
+
+def _write_record(identity, names: Collection[str], log: Callable) -> None:
+    path = _record_file(identity)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(path.name + ".tmp")
+        tmp.write_text(json.dumps({"repos": sorted(names)}, indent=1), encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError as exc:
+        log(f"{INSTALLED_REPOS_NAME}: not written ({exc})")
+
+
+class _Repos:
+    """The listed repos of one installer run that the user has not installed from.
+
+    ``state.REPOS`` while the installer runs. Nothing here clones or runs a
+    repo until :meth:`fetch`, which only an install of that repo's row reaches.
+    """
+
+    def __init__(self, identity, root) -> None:
+        self.identity = identity
+        self.root = Path(os.path.expanduser(str(root))).absolute()
+        self.trusted: set = set()
+        self.available: dict = {}       # repo name -> its listed Source
+        self.roots: List[str] = []      # the engine's discovery roots, filled in place
+
+    def refresh_trust(self) -> None:
+        self.trusted = installed_repos(self.root, self.identity) | _read_record(self.identity)
+
+    def installed(self, name: str) -> bool:
+        return name in self.trusted
+
+    def available_tools(self) -> list:
+        """One row per listed repo that is not installed, from the listing alone."""
+        from .discovery import ToolEntry  # noqa: PLC0415 — keeps the import graph flat
+        rows = []
+        for name, source in sorted(self.available.items()):
+            target = _target_for(name, self.root)
+            if target is None or name in self.trusted:
+                continue
+            note = "available, not installed"
+            if source.topics:
+                note += f" ({', '.join(source.topics)})"
+            rows.append(ToolEntry(
+                name=name, desktop_file=f"{name}.desktop",
+                script_path=str(target / "main.py"), args=[], icon="system-run",
+                description=f"{note}: {source.description}" if source.description else note,
+                terminal=False, category="available", capability="available",
+                tags=["CLI"], alias=name, source_repo=name))
+        return rows
+
+    def fetch(self, name: str) -> Tuple[bool, str]:
+        """Clone one listed repo, the user's pick. ``(True, path)`` or ``(False, why)``."""
+        source = self.available.get(name)
+        if source is None:
+            return False, f"{name}: not in the listing"
+        lines: List[str] = []
+        resolved = resolve_sources([dataclasses.replace(source, listed=False)], self.root,
+                                   log=lines.append)
+        if not resolved:
+            return False, "\n".join(lines) or f"{name}: not cloned"
+        self.trusted.add(name)
+        _write_record(self.identity, _read_record(self.identity) | {name}, lines.append)
+        self.available.pop(name, None)
+        if str(resolved[0]) not in self.roots:
+            self.roots.append(str(resolved[0]))
+        return True, str(resolved[0])
+
+
 # --- the convenience wrapper ------------------------------------------------
 
 def _take_root(argv: List[str]):
@@ -931,9 +1022,11 @@ def run_installer(config_path, argv=None, default_root_name: str = "tools", **ru
     ``installer.local.toml``, else the user's answer to a question, else — on a
     headless run only — ``<current directory>/<default_root_name>``. The answer
     is written into ``installer.local.toml``, so the question is asked once.
-    The root directory is created if it does not exist. Cloning happens in the
-    pre-discovery hook, which the engine skips on the ``--check`` path, so that
-    check stays network-free and sees whatever is already on disk.
+    The root directory is created if it does not exist. The pre-discovery hook
+    clones the sources the config file names and pulls with ``--refresh``; the
+    engine skips it on the ``--check`` path, so that check stays network-free
+    and sees whatever is already on disk. It never clones a repo from an org
+    listing: that is an "available" row (``repos``) until the user picks it.
 
     An ``org`` entry in the sources file is expanded into one source per
     topic-tagged repo before resolution, using the identity's cache directory
@@ -946,11 +1039,11 @@ def run_installer(config_path, argv=None, default_root_name: str = "tools", **ru
     ``<cwd>/tools``.
 
     Every other keyword goes to :func:`cli_tools_kit.gui_installer.run`.
-    ``discovery_roots``, ``pre_discovery`` and ``upgrade_repos`` are this function's to set.
+    ``discovery_roots``, ``pre_discovery``, ``upgrade_repos`` and ``repos`` are this function's to set.
     ``prune`` reaches the walker that way, so a wrapper can name directories
     its repos keep that hold no tools.
     """
-    for reserved in ("discovery_roots", "pre_discovery", "upgrade_repos"):
+    for reserved in ("discovery_roots", "pre_discovery", "upgrade_repos", "repos"):
         if reserved in run_kwargs:
             raise TypeError(f"run_installer sets {reserved} itself")
 
@@ -976,27 +1069,32 @@ def run_installer(config_path, argv=None, default_root_name: str = "tools", **ru
     # this list in place with what it resolved. It is pre-filled with what is on
     # disk already, for the --check path that never calls the hook — which is
     # why the expansion here is the network-free one.
+    #
+    # A listed repo is cloned and run only after the user picks it (the row
+    # `repos` offers). Until then it is only a row built from the listing.
     quiet = lambda *_: None  # noqa: E731
     pullable: List[Tuple[str, str]] = []
-    # Only repos the user has installed from are roots on this path. A clone
-    # nobody installed from is not run by the login check, and the fallback
-    # without a listing does not take every directory under the root.
-    trusted = installed_repos(root, identity)
-    ready, _ = split_available(
-        expand_org_sources(sources, cache_dir=cache_dir, root=root, clone=False,
-                           log=quiet, trusted=trusted), trusted)
-    roots = [str(p) for p in resolve_sources(ready, root, clone=False, log=quiet,
-                                             pullable=pullable)]
+    repos = _Repos(identity, root)
+
+    def resolve(refresh: bool, clone: bool, log: Callable):
+        repos.refresh_trust()
+        expanded = expand_org_sources(sources, refresh=refresh, cache_dir=cache_dir,
+                                      root=root, clone=clone, log=log,
+                                      trusted=repos.trusted)
+        ready, available = split_available(expanded, repos.trusted)
+        repos.available = {source.name: source for source in available}
+        found: List[Tuple[str, str]] = []
+        paths = resolve_sources(ready, root, refresh=refresh, clone=clone, log=log,
+                                pullable=found)
+        return [str(p) for p in paths], found
+
+    roots = repos.roots
+    roots[:], pullable[:] = resolve(False, False, quiet)
 
     def pre_discovery(refresh):
-        expanded = expand_org_sources(sources, refresh=refresh, cache_dir=cache_dir,
-                                      root=root)
-        found: List[Tuple[str, str]] = []
-        roots[:] = [str(p) for p in resolve_sources(expanded, root, refresh=refresh,
-                                                    pullable=found)]
-        pullable[:] = found
+        roots[:], pullable[:] = resolve(refresh, True, print)
 
     from . import gui_installer  # noqa: PLC0415 — imports tkinter, keep it lazy
     run_kwargs.setdefault("root_dir", root)
     return gui_installer.run(discovery_roots=roots, pre_discovery=pre_discovery,
-                             upgrade_repos=pullable, **run_kwargs)
+                             upgrade_repos=pullable, repos=repos, **run_kwargs)

@@ -518,9 +518,12 @@ url = "https://github.com/acme/lab-tools"
 | `exclude` | no | Repo names of that org to skip. |
 | `include` | no | Repo names of that org to offer, an allowlist. Overrides `exclude`; `topic` is still required. |
 
-An `org` entry is expanded before resolution: the org's repos are listed once,
-the tagged and non-archived ones become ordinary sources, and the four steps
-below then apply to each unchanged. An explicit `[[source]]` whose `name`
+An `org` entry is expanded before resolution: the org's repos are listed once
+and the tagged and non-archived ones become sources, and the four steps below
+apply to each. A listed repo is cloned only after the user picks it: until
+then it is an "available" row built from the listing's name, description and
+topics, and nothing of it is cloned or run. A source named by an explicit
+`[[source]]` is cloned as before; whoever ships the installer wrote it. An explicit `[[source]]` whose `name`
 matches a listed repo wins over the listing. The listing is cached for a day,
 `--refresh` fetches again, a failure falls back to the cache and then to the
 directories under the root, and `--check` never fetches. README § Sources has
