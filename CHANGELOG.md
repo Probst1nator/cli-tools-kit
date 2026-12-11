@@ -7,6 +7,14 @@ Stability for what counts as the public surface.
 
 ## [Unreleased]
 
+### Fixed
+- The orphan sweep counts a shortcut as orphaned only when the script its
+  `Exec=` line names is missing. It used to look for `main.py` or `<dirname>.py`
+  in `Path=`, so a working tool that runs another script name lost its
+  shortcut on every login `--check` and `--update-all`. It also claims a
+  shortcut only when the installer's marker is a whole `Keywords=` entry, not a
+  substring.
+
 ### Security
 - An `installer.toml` inside a cloned repo is no longer read. It could name any
   https URL on any host and skip the org's topic, include and exclude checks,

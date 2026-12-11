@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 import os
-from typing import List, NamedTuple
+import shlex
+from typing import List, NamedTuple, Optional
 
 from . import host
 from . import install
@@ -27,13 +28,28 @@ class OrphanAlias(NamedTuple):
     script_path: str   # The script path extracted from command
 
 
+def _exec_script(exec_line: Optional[str]) -> Optional[str]:
+    """The absolute ``.py`` path an Exec line starts, or None when it names none.
+
+    The line is split with shlex, as ToolInstaller quotes it:
+    ``/usr/bin/python3 /path/main.py --gui``, also behind ``konsole -e``.
+    """
+    if not exec_line:
+        return None
+    try:
+        words = shlex.split(exec_line)
+    except ValueError:
+        return None
+    return next((w for w in words if w.endswith(".py") and os.path.isabs(w)), None)
+
+
 def find_orphan_desktop_files() -> List[OrphanDesktopFile]:
     """Find .desktop files from this installer whose tools no longer exist.
 
     Identifies our desktop files by the identity marker, e.g. the default
     Keywords=probable.work;ai;tool; — a third-party org's installer carries its
     own slug there and so never sweeps another org's shortcuts.
-    Then checks if the Path= directory (or script from Exec=) still exists.
+    Then checks that the script the Exec= line names still exists.
 
     Several installer trees (tools/, AutomatedAlchemy/, …) can coexist on one
     host, each writing its own self-shortcut via cli_install_self() with the
@@ -67,10 +83,14 @@ def find_orphan_desktop_files() -> List[OrphanDesktopFile]:
             with open(desktop_path, 'r') as f:
                 for line in f:
                     line = line.strip()
-                    if 'Keywords=' in line and state.IDENTITY.marker_token in line and 'ai' in line and 'tool' in line:
-                        is_ours = True
-                        if 'installer-self' in line:
-                            is_installer_self = True
+                    if line.startswith('Keywords='):
+                        # Whole keywords, not substrings: a short slug such as
+                        # "ai" must not claim another app's "mail;tools".
+                        words = set(line.split('=', 1)[1].split(';'))
+                        if state.IDENTITY.marker_token in words and {'ai', 'tool'} <= words:
+                            is_ours = True
+                            if 'installer-self' in words:
+                                is_installer_self = True
                     elif line.startswith('Path='):
                         tool_path = line.split('=', 1)[1]
                     elif line.startswith('Exec='):
@@ -89,28 +109,22 @@ def find_orphan_desktop_files() -> List[OrphanDesktopFile]:
         if filename == state.SELF_DESKTOP_FILE or is_installer_self:
             continue
 
-        # If no Path=, try to extract script path from Exec= line
-        # Format: /path/to/python "/path/to/script.py" [args]
-        if not tool_path and exec_line:
-            if '"' in exec_line:
-                parts = exec_line.split('"')
-                for part in parts:
-                    if part.endswith('.py') and os.path.isabs(part):
-                        tool_path = os.path.dirname(part)
-                        break
+        # The script the shortcut starts is the one its Exec line names. The
+        # tool's directory is Path=, else the script's own directory.
+        script = _exec_script(exec_line)
+        if not tool_path and script:
+            tool_path = os.path.dirname(script)
 
-        # Check if tool still exists: main.py or <dirname>.py with dashes as
-        # underscores, the two entry points the walker accepts. A tool that runs
-        # studon_client.py from studon-client/ is not an orphan.
-        if tool_path:
-            own = os.path.basename(tool_path.rstrip(os.sep)).replace('-', '_') + '.py'
-            if not any(os.path.exists(os.path.join(tool_path, n)) for n in ('main.py', own)):
-                orphans.append(OrphanDesktopFile(
-                    path=desktop_path,
-                    name=name,
-                    tool_path=tool_path,
-                    filename=filename
-                ))
+        # A shortcut is orphaned when that script is gone, whatever it is
+        # called: main.py, <dirname>.py or anything else ToolInstaller was
+        # given. An Exec line that names no script cannot be judged and stays.
+        if script and tool_path and not os.path.exists(script):
+            orphans.append(OrphanDesktopFile(
+                path=desktop_path,
+                name=name,
+                tool_path=tool_path,
+                filename=filename
+            ))
 
     return orphans
 

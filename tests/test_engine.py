@@ -235,7 +235,40 @@ def test_a_shortcut_to_a_dirname_script_is_not_an_orphan(engine, fake_tree: Path
     """The walker accepts <dirname>.py next to requirements.txt; the sweep must too."""
     assert engine.install_tool(_tools(engine)["guitool"], skip_deps=True)[0]
     (fake_tree / "guitool" / "main.py").rename(fake_tree / "guitool" / "guitool.py")
+    desktop = Path(engine.APPS_DIR) / "guitool.desktop"      # the tool runs guitool.py
+    desktop.write_text(desktop.read_text(encoding="utf-8").replace(
+        str(fake_tree / "guitool" / "main.py"), str(fake_tree / "guitool" / "guitool.py")),
+        encoding="utf-8")
     assert engine.find_orphan_desktop_files() == []
+
+
+@POSIX_ONLY
+def test_a_shortcut_to_any_script_name_is_not_an_orphan(engine, fake_tree: Path) -> None:
+    """ToolInstaller takes any script (README uses __file__); only a missing
+    script makes its shortcut an orphan, never a directory without main.py."""
+    assert engine.install_tool(_tools(engine)["guitool"], skip_deps=True)[0]
+    tool_dir = fake_tree / "guitool"
+    (tool_dir / "main.py").rename(tool_dir / "launcher.py")
+    desktop = Path(engine.APPS_DIR) / "guitool.desktop"
+    desktop.write_text(desktop.read_text(encoding="utf-8").replace(
+        str(tool_dir / "main.py"), str(tool_dir / "launcher.py")), encoding="utf-8")
+    assert engine.find_orphan_desktop_files() == []
+
+    (tool_dir / "launcher.py").unlink()
+    assert [o.filename for o in engine.find_orphan_desktop_files()] == ["guitool.desktop"]
+
+
+@POSIX_ONLY
+def test_the_sweep_claims_only_whole_keywords(engine, fake_tree: Path) -> None:
+    """A slug like "ai" is a substring of other apps' keywords; it must not
+    make their shortcuts ours."""
+    apps = Path(engine.APPS_DIR)
+    apps.mkdir(parents=True, exist_ok=True)
+    mine = f"[Desktop Entry]\nName=M\nExec=/usr/bin/python3 {fake_tree}/gone/main.py\nKeywords=acme-tools;ai;tool;\n"
+    other = mine.replace("acme-tools;ai;tool;", "mail;tools;")
+    (apps / "mine.desktop").write_text(mine, encoding="utf-8")
+    (apps / "other.desktop").write_text(other, encoding="utf-8")
+    assert [o.filename for o in engine.find_orphan_desktop_files()] == ["mine.desktop"]
 
 
 def test_update_all_reinstalls_what_is_installed(engine, monkeypatch) -> None:
