@@ -26,13 +26,25 @@ ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
 ENTRY_SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "gui_installer.py")
 
 
+# What ROOT_DIR/.env holds, read but not exported. Everything the installer
+# starts (--advertise, --install, --install-skill, git, pip) inherits
+# os.environ, and those children include code from repos the installer
+# cloned, so a key in this file must not land there. The installer itself
+# needs no value from the file, so nothing is exported; a wrapper that wants
+# one reads it from here.
+ENV_FILE_VALUES: dict = {}
+
+
 def _load_env() -> None:
-    """Best-effort load of ROOT_DIR/.env (re-callable after ROOT_DIR changes)."""
+    """Best-effort read of ROOT_DIR/.env into ENV_FILE_VALUES (re-callable after
+    ROOT_DIR changes). Never touches os.environ."""
+    global ENV_FILE_VALUES
     try:
-        from dotenv import load_dotenv
-        load_dotenv(os.path.join(ROOT_DIR, ".env"))
+        from dotenv import dotenv_values
+        values = dotenv_values(os.path.join(ROOT_DIR, ".env"))
     except ImportError:
-        pass  # dotenv not installed, rely on system environment
+        values = {}  # dotenv not installed: the file is not read
+    ENV_FILE_VALUES = {k: v for k, v in values.items() if v is not None}
 
 
 _load_env()

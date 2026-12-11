@@ -16,6 +16,12 @@ Stability for what counts as the public surface.
   substring.
 
 ### Security
+- `ROOT_DIR/.env` is read into `state.ENV_FILE_VALUES` and no longer exported
+  into `os.environ`. Every tool the installer starts (`--advertise`,
+  `--install`, `--install-skill`, including repos it cloned) inherited every
+  variable in that file. The installer itself needs none of them. The taxonomy
+  scripts still load their own `.env` for the Gemini key; they do not start
+  tools.
 - The opencode skill target rejects a `skill_name` that is empty, `.`, `..`,
   absolute or holds a path separator, before it copies or deletes anything.
   `..` used to delete the whole opencode config directory. It also leaves a
