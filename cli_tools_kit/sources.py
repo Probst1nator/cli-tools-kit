@@ -106,17 +106,31 @@ GIT_SAFE = ("--no-pager",
             "-c", "gc.auto=0",
             "-c", "maintenance.auto=false",
             "-c", "submodule.recurse=false",
-            "-c", "fetch.recurseSubmodules=false")
+            "-c", "fetch.recurseSubmodules=false",
+            # A bare repository is only used when named with --git-dir.
+            "-c", "safe.bareRepository=explicit")
+
+
+def git_bound(path) -> Tuple[str, ...]:
+    """Global git options that tie a call to the checkout ``config_refusal`` read.
+
+    Without them git finds its repository itself: a ``.git`` that is not a repo
+    sends it up to a parent repository, a bare repository at ``path`` is used
+    instead of ``<path>/.git``. ``--git-dir`` and ``--work-tree`` switch that off.
+    """
+    top = os.path.abspath(str(path))
+    return ("-C", top, f"--git-dir={top}/.git", f"--work-tree={top}")
 
 
 def git_env() -> dict:
     """The environment for a git call: never ask for a password.
 
-    An empty GIT_ASKPASS also stops git from falling back to SSH_ASKPASS. The
+    An empty GIT_ASKPASS also stops git from falling back to SSH_ASKPASS;
+    SSH_ASKPASS_REQUIRE=never stops ssh from using an askpass program at all. The
     user's own credential helpers (global config) stay in effect.
     """
     return dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="", SSH_ASKPASS="",
-                GCM_INTERACTIVE="never")
+                SSH_ASKPASS_REQUIRE="never", GCM_INTERACTIVE="never")
 
 
 # The keys a checkout's own .git/config may hold. Every other key can make git
@@ -203,9 +217,12 @@ class Source:
     listed: bool = False
     description: str = ""
     topics: Tuple[str, ...] = ()
+    # True when ``path`` came from ``installer.local.toml``, a file that syncs
+    # between hosts and so is not the user's word (see :func:`_pin_trusted`).
+    pinned: bool = False
 
     def _replace_path(self, path: Optional[str]) -> "Source":
-        return dataclasses.replace(self, path=path)
+        return dataclasses.replace(self, path=path, pinned=self.pinned or path != self.path)
 
 
 # The default GitHub topic an org's repos are tagged with to be offered.
@@ -425,7 +442,8 @@ def load_sources(config_path, local_path=None, log: Callable = print) -> List:
         raw = override or entry.get("path")
         base = local_path.parent if override else config_path.parent
         path = _absolute(base, raw) if raw else None
-        sources.append(Source(name=name, url=entry.get("url"), path=path))
+        sources.append(Source(name=name, url=entry.get("url"), path=path,
+                              pinned=bool(override)))
     return sources
 
 
@@ -757,23 +775,71 @@ def _pullable(source: Source, root: Path) -> Optional[Path]:
     return target if target is not None and (target / ".git").is_dir() else None
 
 
+def existing_refusal(source: Source, directory: Path) -> Optional[str]:
+    """Why a directory that is already there is not the repo ``source`` names, or None.
+
+    A source with a clone URL is only used when the checkout's own remote is that
+    URL and its ``.git/config`` passes :func:`config_refusal`; anyone can drop a
+    directory of that name into a synced tree. A source without a URL is accepted:
+    the pick, or the config file that named it, is the consent.
+    """
+    if not source.url:
+        return None
+    why = config_refusal(directory)
+    if why:
+        return why
+    try:
+        result = subprocess.run(["git", "--no-pager", "config", "--file",
+                                 str(directory / ".git" / "config"), "--get-all",
+                                 "remote.origin.url"], capture_output=True,
+                                encoding="utf-8", errors="replace", timeout=30,
+                                env=git_env())
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return f"{directory}: cannot read its remote ({exc})"
+
+    def norm(url: str) -> str:
+        url = url.strip().rstrip("/")
+        return (url[:-4] if url.endswith(".git") else url).rstrip("/").lower()
+
+    urls = [norm(line) for line in result.stdout.splitlines() if line.strip()]
+    if urls != [norm(source.url)]:
+        return (f"{directory} already exists and its remote is not "
+                f"{source.url}; move it away or install from it by hand")
+    return None
+
+
+def _unchecked(source: Source, trusted: Optional[Collection[str]]) -> bool:
+    """Whether a directory of this source is used without the existing-checkout checks."""
+    return (trusted is None or source.listed or not source.url
+            or source.name in trusted or source.name.split("/")[0] in trusted)
+
+
 def _resolve_one(source: Source, root: Path, refresh: bool, log: Callable,
-                 clone: bool) -> Optional[Path]:
+                 clone: bool, trusted: Optional[Collection[str]] = None) -> Optional[Path]:
     """Where one source sits on disk, cloning it if that is the only way."""
     if source.path and Path(source.path).is_dir():
-        return Path(source.path).resolve()
+        directory = Path(source.path)
+        why = None if _unchecked(source, trusted) else existing_refusal(source, directory)
+        if why:
+            log(f"{source.name}: not used, refused ({why})")
+            return None
+        return directory.resolve()
 
     target = _target_for(source.name, root)
     if target is None:
         log(f"{source.name}: not a name inside {root}, skipped")
         return None
     if target.is_dir():
+        why = None if _unchecked(source, trusted) else existing_refusal(source, target)
+        if why:
+            log(f"{source.name}: not used, refused ({why})")
+            return None
         if refresh and clone and _pullable(source, root):
             why = config_refusal(target)
             if why:
                 log(f"{source.name}: not updated, refused ({why})")
                 return target.resolve()
-            ok, out = _git("-C", str(target), "pull", "--ff-only")
+            ok, out = _git(*git_bound(target), "pull", "--ff-only")
             # A pull can fail for reasons the user cannot fix here: the remote
             # is gone, the network is down, the history diverged. One line, and
             # the checkout that is already on disk is used as it stands.
@@ -808,13 +874,14 @@ def _resolve_one(source: Source, root: Path, refresh: bool, log: Callable,
 
 def _resolve_level(sources: Sequence[Source], root: Path, refresh: bool, log: Callable,
                    clone: bool, found: List[Path], seen: set,
-                   pullable: Optional[List[Tuple[str, str]]] = None) -> None:
+                   pullable: Optional[List[Tuple[str, str]]] = None,
+                   trusted: Optional[Collection[str]] = None) -> None:
     for source in sources:
         if not isinstance(source, Source):
             # An OrgSource nobody expanded. Ignored rather than fatal, so a
             # caller that skipped expand_org_sources still installs the rest.
             continue
-        path = _resolve_one(source, root, refresh, log, clone)
+        path = _resolve_one(source, root, refresh, log, clone, trusted)
         if path is None or path in seen:
             continue
         seen.add(path)
@@ -827,7 +894,8 @@ def _resolve_level(sources: Sequence[Source], root: Path, refresh: bool, log: Ca
 
 def resolve_sources(sources: Sequence[Source], root, refresh: bool = False,
                     log: Callable = print, clone: bool = True,
-                    pullable: Optional[List[Tuple[str, str]]] = None) -> List[Path]:
+                    pullable: Optional[List[Tuple[str, str]]] = None,
+                    trusted: Optional[Collection[str]] = None) -> List[Path]:
     """Put every source on disk and return one discovery root per repo.
 
     Clones the sources that are given by a URL and are not on disk yet. With
@@ -843,10 +911,15 @@ def resolve_sources(sources: Sequence[Source], root, refresh: bool = False,
 
     A list passed as ``pullable`` receives ``(name, path)`` for every resolved
     repo the installer cloned and may pull; a ``path`` checkout never is.
+
+    With ``trusted`` (the names of the repos the user has installed from), a
+    directory that is already there for a source with a URL, and not in
+    ``trusted``, is used only when it passes :func:`existing_refusal`; otherwise
+    ``log`` gets one line and the source is left out.
     """
     root = Path(os.path.expanduser(str(root))).absolute()
     found: List[Path] = []
-    _resolve_level(sources, root, refresh, log, clone, found, set(), pullable)
+    _resolve_level(sources, root, refresh, log, clone, found, set(), pullable, trusted)
     return found
 
 
@@ -874,41 +947,57 @@ def installed_repos(root, identity=None) -> set:
     return names
 
 
+def _pin_trusted(source: Source, trusted: Collection[str], root=None) -> bool:
+    """Whether ``source.path`` is a directory the user has installed from.
+
+    Only a directory directly under ``root`` whose own name is in ``trusted``. The
+    source's name does not count: ``installer.local.toml`` can name any path.
+    """
+    if not source.path or root is None:
+        return False
+    try:
+        real = Path(source.path).resolve()
+        return (real.parent == Path(os.path.expanduser(str(root))).resolve()
+                and real.name in trusted)
+    except (OSError, RuntimeError):
+        return False
+
+
 def _is_trusted(source: Source, trusted: Collection[str], root=None) -> bool:
     """Whether the user has installed from this source.
 
-    By name, or, for a source a ``path`` pin redirects, by the name of the
-    directory the pin names when it sits directly under ``root``. A pin only says
-    where a repo lives; it never makes the repo trusted.
+    A source with a ``path`` is trusted by that path (see :func:`_pin_trusted`),
+    one without by its name. A pin only says where a repo lives; it never makes
+    the repo trusted, and a trusted name does not make an arbitrary pin trusted.
     """
-    if source.name in trusted:
-        return True
-    if source.path and root is not None:
-        try:
-            real = Path(source.path).resolve()
-            return (real.parent == Path(os.path.expanduser(str(root))).resolve()
-                    and real.name in trusted)
-        except (OSError, RuntimeError):
-            return False
-    return False
+    if source.path:
+        return _pin_trusted(source, trusted, root)
+    return source.name in trusted
 
 
-def split_available(expanded: Sequence[Source], trusted: Collection[str], root=None
-                    ) -> Tuple[List[Source], List[Source]]:
+def split_available(expanded: Sequence[Source], trusted: Collection[str], root=None,
+                    log: Optional[Callable] = None) -> Tuple[List[Source], List[Source]]:
     """``(ready, available)``: what may be resolved and what may only be shown.
 
     A listed repo is *available* until the user installs from it: its code is
     neither cloned nor run. It is *ready* only when it is in ``trusted`` (see
-    :func:`_is_trusted`). A ``path`` pin does not change that. A source from a
-    config file (an explicit ``[[source]]``) is always ready: whoever ships the
-    installer named it. A wrapper can mark a local directory ``listed=True``
-    to get the same treatment for it.
+    :func:`_is_trusted`). A source from a config file (an explicit ``[[source]]``)
+    is ready: whoever ships the installer named it. Its ``path`` from
+    ``installer.local.toml`` is honoured only under the same rule as for a listed
+    repo; otherwise the pin is dropped and ``log`` says so. A wrapper can mark
+    a local directory ``listed=True`` to get the same treatment for it.
     """
     ready: List[Source] = []
     available: List[Source] = []
     for source in expanded:
-        if source.listed and not _is_trusted(source, trusted, root):
-            available.append(source)
+        if source.listed:
+            (ready if _is_trusted(source, trusted, root) else available).append(source)
+        elif source.pinned and source.path and not _pin_trusted(source, trusted, root):
+            if log is not None:
+                log(f"{source.name}: the path {source.path} in installer.local.toml is "
+                    "ignored: a pin counts only for a directory directly under the root "
+                    "that you installed from")
+            ready.append(dataclasses.replace(source, path=None, pinned=False))
         else:
             ready.append(source)
     return ready, available
@@ -1016,35 +1105,8 @@ class _Repos:
         self.refresh_trust()
 
     def _check_existing(self, source: Source, directory: Path) -> Optional[str]:
-        """Why a directory that is already there is not the repo the user picked, or None.
-
-        A listed repo with a clone URL is only used when the checkout's own
-        remote is that URL; anyone can drop a directory of that name into a
-        synced tree. A local directory without a URL is accepted: the pick is the consent.
-        """
-        if not source.url:
-            return None
-        why = config_refusal(directory)
-        if why:
-            return why
-        try:
-            result = subprocess.run(["git", "--no-pager", "config", "--file",
-                                     str(directory / ".git" / "config"), "--get-all",
-                                     "remote.origin.url"], capture_output=True,
-                                    encoding="utf-8", errors="replace", timeout=30,
-                                    env=git_env())
-        except (OSError, subprocess.TimeoutExpired) as exc:
-            return f"{directory}: cannot read its remote ({exc})"
-
-        def norm(url: str) -> str:
-            url = url.strip().rstrip("/")
-            return (url[:-4] if url.endswith(".git") else url).rstrip("/").lower()
-
-        urls = [norm(line) for line in result.stdout.splitlines() if line.strip()]
-        if urls != [norm(source.url)]:
-            return (f"{directory} already exists and its remote is not "
-                    f"{source.url}; move it away or install from it by hand")
-        return None
+        """Why a directory that is already there is not the repo the user picked, or None."""
+        return existing_refusal(source, directory)
 
     def fetch(self, name: str) -> Tuple[bool, str]:
         """Clone one listed repo, the user's pick. ``(True, path)`` or ``(False, why)``.
@@ -1283,19 +1345,28 @@ def run_installer(config_path, argv=None, default_root_name: str = "tools", **ru
     quiet = lambda *_: None  # noqa: E731
     pullable: List[Tuple[str, str]] = []
     repos = _Repos(identity, root)
+    said: set = set()
 
     def resolve(refresh: bool, clone: bool, log: Callable):
         repos.refresh_trust()
         expanded = expand_org_sources(sources, refresh=refresh, cache_dir=cache_dir,
                                       root=root, clone=clone, log=log,
                                       trusted=repos.trusted)
-        ready, available = split_available(expanded, repos.trusted, root)
+        ready, available = split_available(expanded, repos.trusted, root, log)
         repos.available = {source.name: source for source in available}
         repos.dirs = {source.name: Path(source.path).name for source in expanded
                       if source.path}
         found: List[Tuple[str, str]] = []
-        paths = resolve_sources(ready, root, refresh=refresh, clone=clone, log=log,
-                                pullable=found)
+        # A refusal is said on stderr even on the quiet start-up pass, once.
+        def say(line: str) -> None:
+            if "refused (" in line:
+                if line not in said:
+                    said.add(line)
+                    print(line, file=sys.stderr)
+            else:
+                log(line)
+        paths = resolve_sources(ready, root, refresh=refresh, clone=clone, log=say,
+                                pullable=found, trusted=repos.trusted)
         return [str(p) for p in paths], found
 
     roots = repos.roots

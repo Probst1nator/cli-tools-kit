@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
 from . import discovery, install, state
-from .sources import GIT_SAFE, GITHUB_API, config_refusal, git_env
+from .sources import GIT_SAFE, GITHUB_API, config_refusal, git_bound, git_env
 
 KIT = "cli-tools-kit"
 # Where the kit's release tags (v1.7.1, ...) live. Hard-coded like the API host,
@@ -76,13 +76,13 @@ def _title(text: str) -> str:
 
 # --- git ---------------------------------------------------------------------------
 
-def _git(path, *args, timeout: int = 60) -> Tuple[bool, str]:
+def _git(path, *args, timeout: int = 60, bound: bool = True) -> Tuple[bool, str]:
     # No credential prompt: a private repo without stored credentials must fail,
     # not wait on a terminal or open a password dialog at every start. An empty
     # GIT_ASKPASS also stops git from falling back to SSH_ASKPASS (ksshaskpass).
     env = git_env()
     try:
-        result = subprocess.run(["git", *GIT_SAFE, "-C", str(path), *args],
+        result = subprocess.run(["git", *GIT_SAFE, *(git_bound(path) if bound else ("-C", str(path))), *args],
                                 capture_output=True, encoding="utf-8", errors="replace",
                                 timeout=timeout, env=env)
     except (OSError, subprocess.TimeoutExpired) as exc:
@@ -98,7 +98,8 @@ def _reason(output: str) -> str:
 
 def repo_root(path) -> Optional[Path]:
     """The top of the git checkout ``path`` is in, or None."""
-    ok, out = _git(path, "rev-parse", "--show-toplevel")
+    # Finds the repository itself (the installer may sit in a subdirectory of it).
+    ok, out = _git(path, "rev-parse", "--show-toplevel", bound=False)
     return Path(out).resolve() if ok and out else None
 
 

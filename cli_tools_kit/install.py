@@ -314,8 +314,18 @@ def prune_repos(tools) -> None:
         pass
 
 
+_PLACEHOLDER_REMOVE = ("{name} was picked in this session and its row is a placeholder: "
+                       "nothing was removed. Restart the installer to see and remove its tools.")
+
+
 def remove_tool(tool: discovery.ToolEntry) -> tuple[bool, str]:
-    """Invokes the tool's own --remove argument. Returns (success, output)."""
+    """Invokes the tool's own --remove argument. Returns (success, output).
+
+    A row for a listed repo (``source_repo``) is a placeholder, not a tool: its
+    ``script_path`` is a guess, so nothing is run for it.
+    """
+    if tool.source_repo:
+        return False, _PLACEHOLDER_REMOVE.format(name=tool.source_repo)
     try:
         cmd = [sys.executable, tool.script_path, "--remove"] + lifecycle_args(tool)
         env = os.environ.copy()
@@ -394,7 +404,12 @@ def _apply_hooks(hooks: InstallHooks) -> None:
                 return install_available(tool, *args, **kwargs)
             return hook(tool, *args, **kwargs)
     if hooks.remove_tool is not None:
-        remove_tool = hooks.remove_tool
+        remove_hook = hooks.remove_tool
+
+        def remove_tool(tool):  # noqa: F811 — the hook, never for a listed-repo placeholder
+            if tool.source_repo:
+                return False, _PLACEHOLDER_REMOVE.format(name=tool.source_repo)
+            return remove_hook(tool)
     if hooks.install_skill is not None:
         install_skill_for_tool = hooks.install_skill
     if hooks.uninstall_skill is not None:

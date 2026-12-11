@@ -532,6 +532,15 @@ matches a listed repo wins over the listing. The listing is cached for a day,
 directories under the root, and `--check` never fetches. README § Sources has
 the details.
 
+An existing `<root>/<name>` of an explicit source with a `url` is probed only
+after the user has installed from it, or when its `.git/config` passes the key
+allow list and its remote is that `url`. A `path` in `installer.local.toml` is
+honoured only for a directory directly under the root that the user installed
+from. What this does not cover: whoever can write files under the root can still
+run code (a planted tool file, a directory with the right remote but other
+files, a config swapped while git runs). Keep the root writable only by the
+user.
+
 A top-level `root` is **not** written in this file. It is a per-machine fact and
 belongs in `installer.local.toml`.
 

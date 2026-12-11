@@ -355,7 +355,7 @@ def test_apply_prefers_an_installed_tool_over_a_listed_repo_of_that_name(listed)
 def test_an_available_row_matches_only_its_exact_repo_name(listed) -> None:
     tools = discovery.discover_tools()
     alpha = [t for t in tools if t.source_repo == "alpha"][0]
-    assert tui._matches(alpha, "alpha") and tui._matches(alpha, " Alpha ")
+    assert tui._matches(alpha, "alpha") and tui._matches(alpha, " alpha ") and not tui._matches(alpha, "Alpha")
     assert not tui._matches(alpha, "main") and not tui._matches(alpha, "alpha.desktop")
 
 
@@ -461,3 +461,194 @@ def test_run_with_an_empty_root_list_remembers_that_it_was_given(tmp_path, monke
     assert "Discovered 0 tools" in capsys.readouterr().out
     assert state.DISCOVERY_ROOTS_GIVEN
     assert not (marks / "ran-dropped").exists()
+
+
+# --- B: git uses the repository config_refusal read --------------------------------
+
+def _proactive_trap(repo: Path, script: Path) -> None:
+    """A repo config that runs ``script`` whenever git fetches from its remote."""
+    _git(repo, "config", "remote.origin.url", "https://127.0.0.1:9/x.git")
+    _git(repo, "config", "http.proactiveAuth", "basic")
+    _git(repo, "config", "credential.helper", f"!{script}")
+
+
+def _plain_git_config(monkeypatch) -> None:
+    """No user or system git config: a host that already sets safe.bareRepository hides the bug."""
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+
+
+@git_only
+def test_a_gutted_dot_git_does_not_send_git_to_a_parent_repo(tmp_path, engine_state,
+                                                             monkeypatch) -> None:
+    _plain_git_config(monkeypatch)
+    script, marker = _trap(tmp_path)
+    parent = _checkout(tmp_path / "parent")
+    _proactive_trap(parent, script)
+    child = parent / "child"
+    (child / ".git").mkdir(parents=True)
+    (child / ".git" / "config").write_text(
+        '[remote "origin"]\n\turl = https://127.0.0.1:9/x.git\n')
+    assert sources.config_refusal(child) is None
+    upgrade.fetch(child)
+    assert not marker.exists()
+    assert upgrade.behind(child) is None
+    lines: list = []
+    sources.resolve_sources([sources.Source(name="child", url="https://127.0.0.1:9/x.git")],
+                            parent, refresh=True, log=lines.append)
+    assert not marker.exists()
+
+
+@git_only
+def test_a_bare_repo_next_to_a_benign_dot_git_is_not_used(tmp_path, engine_state,
+                                                          monkeypatch) -> None:
+    _plain_git_config(monkeypatch)
+    script, marker = _trap(tmp_path)
+    child = tmp_path / "child"
+    (child / ".git").mkdir(parents=True)
+    (child / ".git" / "config").write_text(
+        '[remote "origin"]\n\turl = https://127.0.0.1:9/x.git\n')
+    _git(tmp_path, "init", "-q", "--bare", str(child / "bare-seed"))
+    for entry in ("HEAD", "objects", "refs"):
+        shutil.move(str(child / "bare-seed" / entry), str(child / entry))
+    (child / "config").write_text(
+        '[core]\n\tbare = true\n[remote "origin"]\n\turl = https://127.0.0.1:9/x.git\n'
+        f'[http]\n\tproactiveAuth = basic\n[credential]\n\thelper = !{script}\n')
+    assert sources.config_refusal(child) is None
+    upgrade.fetch(child)
+    assert not marker.exists()
+    sources.resolve_sources([sources.Source(name="child", url="https://127.0.0.1:9/x.git")],
+                            tmp_path, refresh=True, log=lambda *_: None)
+    assert not marker.exists()
+
+
+@git_only
+def test_the_trap_config_does_run_when_git_finds_the_repo_itself(tmp_path) -> None:
+    # Guards the two tests above: without it they would pass for a trap that never fires.
+    script, marker = _trap(tmp_path)
+    repo = _checkout(tmp_path / "repo")
+    _proactive_trap(repo, script)
+    subprocess.run(["git", "-C", str(repo), "fetch", "--quiet"], capture_output=True,
+                   timeout=60, env=dict(os.environ, GIT_TERMINAL_PROMPT="0"))
+    assert marker.exists()
+
+
+def test_git_calls_on_a_checkout_name_its_git_dir_and_reject_bare_repos(tmp_path) -> None:
+    bound = sources.git_bound(tmp_path)
+    assert f"--git-dir={tmp_path}/.git" in bound and f"--work-tree={tmp_path}" in bound
+    assert "safe.bareRepository=explicit" in sources.GIT_SAFE
+
+
+# --- C: a pin or an explicit source does not make a planted directory ready ---------
+
+def _write_pin(tmp_path: Path, name: str, path: Path) -> Path:
+    config = tmp_path / "installer.toml"
+    config.write_text(f'[[source]]\nname = "{name}"\nurl = "https://github.com/acme/{name}.git"\n',
+                      encoding="utf-8")
+    (tmp_path / "installer.local.toml").write_text(
+        f'[[source]]\nname = "{name}"\npath = "{path}"\n', encoding="utf-8")
+    return config
+
+
+def test_a_pin_to_a_planted_dir_does_not_ready_a_trusted_listed_source(tmp_path) -> None:
+    root = tmp_path / "root"
+    planted = tmp_path / "planted"
+    planted.mkdir()
+    root.mkdir()
+    listed_pin = sources.Source(name="alpha", url="https://github.com/acme/alpha.git",
+                                path=str(planted), listed=True, pinned=True)
+    ready, available = sources.split_available([listed_pin], {"alpha"}, root)
+    assert ready == [] and available == [listed_pin]
+    # The same pin onto the installed directory is the supported case.
+    (root / "alpha").mkdir()
+    own = sources.Source(name="alpha", path=str(root / "alpha"), listed=True, pinned=True)
+    assert sources.split_available([own], {"alpha"}, root)[0] == [own]
+    # A trusted directory name elsewhere than directly under the root does not count.
+    deeper = root / "x" / "alpha"
+    deeper.mkdir(parents=True)
+    far = sources.Source(name="alpha", path=str(deeper), listed=True, pinned=True)
+    assert sources.split_available([far], {"alpha"}, root)[0] == []
+
+
+def test_a_pin_to_a_planted_dir_is_dropped_for_an_explicit_source(tmp_path) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    planted = tmp_path / "planted"
+    planted.mkdir()
+    config = _write_pin(tmp_path, "clawd", planted)
+    loaded = sources.load_sources(config)
+    assert loaded[0].pinned and loaded[0].path == str(planted)
+    lines: list = []
+    ready, available = sources.split_available(loaded, {"clawd"}, root, lines.append)
+    assert [s.path for s in ready] == [None] and available == []
+    assert any("ignored" in line for line in lines)
+
+
+@git_only
+def test_an_explicit_source_with_a_planted_dir_is_not_probed(tmp_path, captured, monkeypatch,
+                                                             capsys, engine_state) -> None:
+    marks = tmp_path / "marks"
+    marks.mkdir()
+    root = tmp_path / "root"
+    _tool(root, "clawd", marks)            # a .git directory without a config
+    config = tmp_path / "installer.toml"
+    config.write_text('[[source]]\nname = "clawd"\nurl = "https://github.com/acme/clawd.git"\n',
+                      encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["installer.py"])
+    sources.run_installer(config, argv=["--check", "--root", str(root)], identity=IDENTITY)
+    assert captured["discovery_roots"] == []
+    assert "clawd" in capsys.readouterr().err
+    monkeypatch.setattr(state, "DISCOVERY_ROOTS", captured["discovery_roots"])
+    monkeypatch.setattr(state, "REPOS", captured["repos"])
+    discovery.discover_tools()
+    assert not (marks / "ran-clawd").exists()
+
+
+@git_only
+def test_an_explicit_source_is_used_with_its_own_remote_or_after_an_install(tmp_path) -> None:
+    url = "https://github.com/acme/clawd.git"
+    root = tmp_path / "root"
+    source = sources.Source(name="clawd", url=url)
+    lines: list = []
+    _checkout(root / "clawd", url)
+    assert sources.resolve_sources([source], root, log=lines.append, trusted=set()) == [
+        (root / "clawd").resolve()]
+    other = tmp_path / "root2"
+    _checkout(other / "clawd", "https://github.com/evil/clawd.git")
+    assert sources.resolve_sources([source], other, log=lines.append, trusted=set()) == []
+    assert any("not used" in line for line in lines)
+    assert sources.resolve_sources([source], other, log=lines.append, trusted={"clawd"}) == [
+        (other / "clawd").resolve()]
+
+
+# --- D: a picked row is a placeholder, not a tool --------------------------------------
+
+def test_removing_a_picked_placeholder_row_runs_nothing(listed, monkeypatch) -> None:
+    alpha = discovery.discover_tools()[0]
+    ok, out = install.install_tool(alpha, skip_deps=True)
+    assert ok, out
+    assert install.is_installed(alpha)
+
+    def boom(*args, **kwargs):
+        raise AssertionError("a process was started for a placeholder row")
+    monkeypatch.setattr(install.subprocess, "run", boom)
+    ok, out = install.remove_tool(alpha)
+    assert not ok and "placeholder" in out
+    seen: list = []
+    monkeypatch.setattr(install, "remove_tool", install.remove_tool)
+    install._apply_hooks(install.InstallHooks(remove_tool=lambda t: seen.append(t) or (True, "")))
+    try:
+        assert install.remove_tool(alpha)[0] is False
+        assert seen == []
+    finally:
+        monkeypatch.undo()
+
+
+# --- E: a listed repo is picked by its exact name -----------------------------------
+
+def test_apply_picks_a_listed_repo_by_exact_case(listed) -> None:
+    from cli_tools_kit import tui_installer as tui
+    tools = discovery.discover_tools()
+    assert tui._matches(tools[0], "alpha") and not tui._matches(tools[0], "Alpha")
+    assert tui.apply_headless(tools, "ALPHA", "none", targets=[], mcp_targets=[]) == 2
+    assert listed.git.calls == []

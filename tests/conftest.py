@@ -9,6 +9,14 @@ from pathlib import Path
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _no_credential_dialogs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """No test may open a password dialog: every git or ssh it spawns inherits this."""
+    for key, value in (("GIT_TERMINAL_PROMPT", "0"), ("GIT_ASKPASS", ""), ("SSH_ASKPASS", ""),
+                       ("SSH_ASKPASS_REQUIRE", "never"), ("GCM_INTERACTIVE", "never")):
+        monkeypatch.setenv(key, value)
+
+
 @pytest.fixture
 def fake_crontab(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Return a Path that acts as the user's crontab.

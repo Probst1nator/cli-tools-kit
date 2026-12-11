@@ -563,11 +563,12 @@ def summary(result: Dict[str, object]) -> str:
 # --- headless apply -----------------------------------------------------------
 
 def _matches(tool: ToolEntry, name: str) -> bool:
-    name = name.strip().lower()
     if tool.source_repo:
-        # A listed repo is picked by its exact name, and only when no row of an
-        # installed tool answers to that name (see apply_headless).
-        return name == tool.source_repo.lower()
+        # A listed repo is picked by its exact name, case included: `simfilm` must
+        # not pick `SimFilm`. Only when no row of an installed tool answers to that
+        # name (see apply_headless).
+        return name.strip() == tool.source_repo
+    name = name.strip().lower()
     names = {tool.alias.lower(), tool.name.lower(), tool.skill_name.lower(),
              tool.desktop_file.lower().removesuffix(".desktop")}
     # The directory name stands for every row of a tool, but plugin rows

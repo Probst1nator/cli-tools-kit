@@ -82,11 +82,33 @@ Stability for what counts as the public surface.
   key, or update that checkout yourself. git also runs with `--no-pager`, only
   https as a transport, `gc.auto=0`, `maintenance.auto=false`, no submodule
   recursion, and never asks for a password (`GIT_TERMINAL_PROMPT=0`, empty
-  `GIT_ASKPASS`). Your own credential helper still applies.
-- A `path` pin in `installer.local.toml` only says where a listed repo lives.
-  It no longer makes the repo trusted: the repo still has to be one the user
-  installed from. A wrapper can mark a local directory it offers with
-  `Source(listed=True)` to get the same treatment.
+  `GIT_ASKPASS` and `SSH_ASKPASS`, `SSH_ASKPASS_REQUIRE=never`). Your own
+  credential helper still applies.
+- Every git call on a checkout names the repository that was checked
+  (`--git-dir=<path>/.git --work-tree=<path>`) and git runs with
+  `safe.bareRepository=explicit`. Before, git found its own repository: a `.git`
+  that was not a repository sent it to a parent repository's config, and a bare
+  repository at the checkout's top was used instead of `<path>/.git`. Each could
+  run a command from a config nobody had checked.
+- A `path` pin in `installer.local.toml` only says where a repo lives. It never
+  makes the repo trusted: a pinned directory counts as installed from only when
+  it sits directly under the root and its own name is one the user installed
+  from. The source's name does not count, so a pin to a planted directory under
+  a trusted name no longer makes it ready. For an explicit `[[source]]` a pin
+  that fails this rule is dropped with a line on stderr and the source resolves
+  as if it had no pin. A wrapper can mark a local directory it offers with
+  `Source(listed=True)` to get the same treatment. New: `Source.pinned`.
+- A directory that already sits at `<root>/<name>` (or at the pin) for an explicit
+  `[[source]]` with a `url` is used only when the user has installed from that
+  source, or its `.git/config` passes the check above and its `remote.origin.url`
+  is the source's URL. Otherwise it is not probed and one line goes to stderr.
+  Sources already installed from keep working; a source with no `url` is used as
+  before. `sources.resolve_sources` takes a `trusted` argument for this and
+  `split_available` a `log` argument.
+- A listed repo that was picked in the current session stays a placeholder row
+  until the next start. Unticking it and applying no longer runs
+  `<root>/<name>/main.py --remove` (a guessed path); it says nothing was
+  removed and that a restart shows the repo's tools.
 - Picking a listed repo whose directory already exists uses it only when its
   `remote.origin.url` is the listing's clone URL (and its config passes the check
   above). Otherwise the pick is refused and names the directory.
@@ -114,7 +136,8 @@ Stability for what counts as the public surface.
   more (removal in a screen, `--apply`, `--uninstall-all`). It is listed as
   available again.
 - `--apply NAME` matches an available (listed, not installed) row only by its
-  exact repo name, and only when no row of an installed tool answers to NAME.
+  exact repo name, case included, and only when no row of an installed tool
+  answers to NAME.
 - A listing's `description` and topics are shown as one clean line (control
   and format characters removed, 200 characters at most). A listed repo name
   outside `[A-Za-z0-9_][A-Za-z0-9._-]{0,99}` is dropped.
@@ -129,6 +152,13 @@ Stability for what counts as the public surface.
   skill is installed through any configured skill target counts as installed.
 - The upgrade check prints one line to stderr when it skips a checkout whose
   `.git/config` was refused (`upgrade.REFUSED` holds the reasons).
+
+- What these checks do not cover. They stop a planted `.git/config` from running
+  a command and stop a repo you did not pick from being probed. Whoever can write
+  files under the root can still run code: a planted tool file in a directory you
+  installed from, a directory with the right remote URL but other files, or a
+  config swapped between the check and the git run. Keep the root writable by you
+  only. Files that sync from other machines are the usual way in.
 
 ## [1.7.2] - 2026-11-08
 

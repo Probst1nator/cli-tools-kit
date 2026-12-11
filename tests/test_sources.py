@@ -164,7 +164,8 @@ def test_refresh_pulls_a_clone_ff_only(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setattr(sources.subprocess, "run", _fake_git(calls))
     source = Source(name="org/lab", url="https://example.invalid/lab.git")
     resolve_sources([source], tmp_path / "root", refresh=True)
-    assert calls[0][-4:] == ["-C", str(tmp_path / "root" / "org" / "lab"),
+    lab = str(tmp_path / "root" / "org" / "lab")
+    assert calls[0][-6:] == ["-C", lab, f"--git-dir={lab}/.git", f"--work-tree={lab}",
                              "pull", "--ff-only"]
     assert "clone" not in calls[0]
 
