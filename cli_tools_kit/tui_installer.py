@@ -89,12 +89,27 @@ def _env_flag(name: str) -> bool:
     return os.environ.get(name, "").strip().lower() in ("1", "true")
 
 
+def _checked_skill_name(name: str) -> str:
+    """*name*, or ValueError when it could name more than one directory.
+
+    A skill name is a single directory name. A path separator, ``.``, ``..``,
+    an absolute path or a NUL would send the copy and the removal below
+    outside ``<config>/skills`` (``..`` deletes the whole opencode config).
+    """
+    if (not isinstance(name, str) or not name or name in (".", "..")
+            or any(c in name for c in ("/", "\\", "\x00")) or os.path.isabs(name)):
+        raise ValueError(f"{name!r} is not a usable skill name")
+    return name
+
+
 def _opencode_own_dir(tool: ToolEntry) -> str:
-    return os.path.join(str(mcp_servers.opencode_config_dir()), "skills", tool.skill_name)
+    return os.path.join(str(mcp_servers.opencode_config_dir()), "skills",
+                        _checked_skill_name(tool.skill_name))
 
 
 def _opencode_shared_dirs(tool: ToolEntry) -> List[str]:
     """The skill directories outside its own config that opencode reads."""
+    _checked_skill_name(tool.skill_name)
     if _env_flag("OPENCODE_DISABLE_EXTERNAL_SKILLS"):
         return []
     out = []
@@ -156,15 +171,25 @@ def _tool_signature(tool: ToolEntry) -> str:
 
 
 def _opencode_installed(tool: ToolEntry) -> bool:
-    dirs = [_opencode_own_dir(tool)] + _opencode_shared_dirs(tool)
+    try:
+        dirs = [_opencode_own_dir(tool)] + _opencode_shared_dirs(tool)
+    except ValueError:
+        return False
     return any(os.path.isfile(os.path.join(d, "SKILL.md")) for d in dirs)
 
 
 def _opencode_install(tool: ToolEntry) -> Tuple[bool, str]:
-    own = _opencode_own_dir(tool)
-    shared = [d for d in _opencode_shared_dirs(tool) if os.path.isfile(os.path.join(d, "SKILL.md"))]
+    try:
+        own = _opencode_own_dir(tool)
+        shared = [d for d in _opencode_shared_dirs(tool)
+                  if os.path.isfile(os.path.join(d, "SKILL.md"))]
+    except ValueError as exc:
+        return False, str(exc)
     if shared and not os.path.lexists(own):
         return True, f"opencode reads {shared[0]}"
+    # A skill of that name the kit did not copy (one the user wrote) is not replaced.
+    if os.path.lexists(own) and tool.skill_name not in _opencode_marks():
+        return False, f"{own} exists and was not installed by this installer; left as it is"
     # Copy what --install-skill writes to ~/.claude/skills. A copy that was not
     # there before is removed again, so the Claude Code target stays as it was.
     claude_dir = os.path.join(gi.CLAUDE_SKILLS_DIR, tool.skill_name)
@@ -188,7 +213,13 @@ def _opencode_install(tool: ToolEntry) -> Tuple[bool, str]:
 
 
 def _opencode_uninstall(tool: ToolEntry) -> Tuple[bool, str]:
-    own = _opencode_own_dir(tool)
+    try:
+        own = _opencode_own_dir(tool)
+        shared_dirs = _opencode_shared_dirs(tool)
+    except ValueError as exc:
+        return False, str(exc)
+    if os.path.lexists(own) and tool.skill_name not in _opencode_marks():
+        return False, f"{own} was not installed by this installer; left as it is"
     if os.path.islink(own):
         os.unlink(own)
         done = f"removed {own}"
@@ -198,7 +229,7 @@ def _opencode_uninstall(tool: ToolEntry) -> Tuple[bool, str]:
     else:
         done = f"{own} is not there"
     _opencode_mark(tool.skill_name, None)
-    for shared in _opencode_shared_dirs(tool):
+    for shared in shared_dirs:
         if os.path.isfile(os.path.join(shared, "SKILL.md")):
             return False, f"{done}, but opencode still loads the skill from {shared}"
     return True, done
@@ -211,7 +242,11 @@ def _opencode_stale(tool: ToolEntry) -> bool:
     two differ or the tool reports that copy stale. Without one, it is stale
     when a .py or .md file of the tool changed since the copy was made.
     """
-    own = skills.read_installed_skill(tool.skill_name, os.path.dirname(_opencode_own_dir(tool)))
+    try:
+        own = skills.read_installed_skill(tool.skill_name,
+                                          os.path.dirname(_opencode_own_dir(tool)))
+    except ValueError:
+        return False
     if own is None:
         return False
     claude = skills.read_installed_skill(tool.skill_name, gi.CLAUDE_SKILLS_DIR)

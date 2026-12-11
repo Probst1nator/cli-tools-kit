@@ -563,3 +563,46 @@ def test_opencode_own_copy_is_stale_once_the_tool_changes(skill_dirs, tmp_path: 
     assert target.install(tool)[0] and not target.stale(tool)
     assert target.uninstall(tool)[0]
     assert tui._opencode_marks() == {}
+
+
+# --- what the opencode skill target may delete -------------------------------------
+
+@pytest.mark.parametrize("name", ["..", ".", "a/b", "../x", "/etc", "a\\b", ""])
+def test_opencode_skill_target_refuses_a_name_that_is_not_one_directory(
+        skill_dirs, name: str) -> None:
+    claude, own = skill_dirs
+    config = own.parent                      # <config>/opencode
+    (own / "keep").mkdir(parents=True)
+    (config / "opencode.json").write_text("{}")
+    (own / "keep" / "SKILL.md").write_text("mine")
+    tool = _tool(skill=name)
+    target = tui.opencode_target()
+    assert target.install(tool)[0] is False
+    assert target.uninstall(tool)[0] is False
+    assert not target.installed(tool)
+    assert not target.stale(tool)
+    assert (config / "opencode.json").is_file()
+    assert (own / "keep" / "SKILL.md").read_text() == "mine"
+
+
+def test_opencode_skill_target_leaves_a_skill_it_did_not_install(skill_dirs) -> None:
+    claude, own = skill_dirs
+    (own / "s").mkdir(parents=True)
+    (own / "s" / "SKILL.md").write_text("written by hand")
+    tool = _tool(skill="s")
+    target = tui.opencode_target()
+    ok, out = target.install(tool)
+    assert not ok and "not installed by this installer" in out
+    ok, out = target.uninstall(tool)
+    assert not ok and "not installed by this installer" in out
+    assert (own / "s" / "SKILL.md").read_text() == "written by hand"
+
+
+def test_opencode_skill_target_still_replaces_and_removes_its_own_copy(
+        skill_dirs, tmp_path: Path) -> None:
+    claude, own = skill_dirs
+    tool = _tool(skill="s")
+    target = tui.opencode_target()
+    assert target.install(tool)[0]
+    assert target.install(tool)[0]               # a copy it made is replaced
+    assert target.uninstall(tool)[0] and not (own / "s").exists()

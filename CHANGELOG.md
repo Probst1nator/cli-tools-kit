@@ -16,6 +16,12 @@ Stability for what counts as the public surface.
   substring.
 
 ### Security
+- The opencode skill target rejects a `skill_name` that is empty, `.`, `..`,
+  absolute or holds a path separator, before it copies or deletes anything.
+  `..` used to delete the whole opencode config directory. It also leaves a
+  same-named skill alone when this installer did not copy it (the opencode
+  skill marks file has no entry), so a skill the user wrote by hand is neither
+  replaced on install nor removed on uninstall.
 - The alias writer quotes `sys.executable`, the script and every argument with
   `shlex.quote`. An argument such as `a b;echo x` used to become a second
   command when the alias ran. The reader now parses the line as a shell word,
