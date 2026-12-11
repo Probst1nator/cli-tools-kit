@@ -12,6 +12,7 @@ from . import discovery
 from . import host
 from . import plugins
 from . import state
+from .tool_installer import command_words, parse_alias_line
 
 
 def _skill_installed(skill_name: str) -> bool:
@@ -71,20 +72,9 @@ def _load_aliases() -> dict:
     if os.path.exists(state.ALIASES_FILE):
         with open(state.ALIASES_FILE, "r") as f:
             for line in f:
-                line = line.strip()
-                if line.startswith("alias ") and "=" in line:
-                    parts = line[6:].split("=", 1)
-                    if len(parts) == 2:
-                        name = parts[0].strip()
-                        cmd = parts[1].strip()
-                        # Only strip the OUTER wrapping quotes — never a blanket
-                        # .strip("'\""), which would eat a balanced inner quote
-                        # (e.g. the closing `"` of `python "/path/main.py"`) and
-                        # corrupt the alias on the next save.
-                        if (cmd.startswith("'") and cmd.endswith("'")) or \
-                           (cmd.startswith('"') and cmd.endswith('"')):
-                            cmd = cmd[1:-1]
-                        aliases[name] = cmd
+                parsed = parse_alias_line(line)
+                if parsed:
+                    aliases[parsed[0]] = parsed[1]
     return aliases
 
 
@@ -95,8 +85,9 @@ def _find_alias_for_script(script_path: str) -> str | None:
     """
     aliases = _load_aliases()
     for alias_name, cmd in aliases.items():
-        # Commands look like: /usr/bin/python3 "/path/to/script.py"
-        if script_path in cmd:
+        # Commands look like: /usr/bin/python3 /path/to/script.py (older ones
+        # quote the script with "). Whole words, so a quote in the path matches.
+        if script_path in command_words(cmd):
             return alias_name
     return None
 
@@ -183,7 +174,7 @@ def needs_update(tool: discovery.ToolEntry) -> bool:
         # of them forever. Only when NONE of this script's aliases is this entry's
         # alias is it a genuine rename that needs updating.
         aliases_for_script = [name for name, cmd in _load_aliases().items()
-                              if tool.script_path in cmd]
+                              if tool.script_path in command_words(cmd)]
         if not aliases_for_script:
             return False  # Not installed
         return tool.alias not in aliases_for_script  # installed under a different name → rename

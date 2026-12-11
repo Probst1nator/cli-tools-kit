@@ -16,6 +16,14 @@ Stability for what counts as the public surface.
   substring.
 
 ### Security
+- The alias writer quotes `sys.executable`, the script and every argument with
+  `shlex.quote`. An argument such as `a b;echo x` used to become a second
+  command when the alias ran. The reader now parses the line as a shell word,
+  so a `'`, space or `;` in a path survives every save (each save used to add a
+  layer of `'"'"'` until the alias pointed at a path that did not exist, and
+  the orphan sweep deleted it). Alias commands are compared word by word, in
+  the engine, `needs_update` and the orphan sweep. Lines written by older
+  versions still read.
 - An `installer.toml` inside a cloned repo is no longer read. It could name any
   https URL on any host and skip the org's topic, include and exclude checks,
   and a `name` like `../../x` put the clone outside the root. Only the

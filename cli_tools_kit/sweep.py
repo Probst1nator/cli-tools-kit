@@ -9,6 +9,7 @@ from typing import List, NamedTuple, Optional
 from . import host
 from . import install
 from . import state
+from .tool_installer import command_words
 
 
 # ================= ORPHAN DETECTION =================
@@ -146,22 +147,8 @@ def find_orphan_aliases() -> List[OrphanAlias]:
         # Extract script path from command
         # Format is typically: /usr/bin/python3 "/path/to/script.py" [args]
         # or: /path/to/python "/path/to/script.py" [args]
-        script_path = None
-
-        # Try to find quoted path first
-        if '"' in cmd:
-            parts = cmd.split('"')
-            for part in parts:
-                if part.endswith('.py') and os.path.isabs(part):
-                    script_path = part
-                    break
-
-        # Fallback: look for .py in space-separated parts
-        if not script_path:
-            for part in cmd.split():
-                if part.endswith('.py') and os.path.isabs(part):
-                    script_path = part.strip('"\'')
-                    break
+        script_path = next((w for w in command_words(cmd)
+                            if w.endswith('.py') and os.path.isabs(w)), None)
 
         if script_path and not os.path.exists(script_path):
             orphans.append(OrphanAlias(

@@ -24,6 +24,53 @@ _DESKTOP_FORBIDDEN = ("\n", "\r", "\x00")
 _EXEC_BITS = stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH
 
 
+def quote_command(parts) -> str:
+    """One shell command line from its words, each quoted so it stays one word."""
+    return " ".join(shlex.quote(str(part)) for part in parts)
+
+
+def parse_alias_line(line: str):
+    """``(name, command)`` from one ``alias name=<quoted command>`` line, or None.
+
+    The inverse of what the writers emit: ``alias name=`` followed by the
+    command as one shell word (``shlex.quote``). Reading it with shlex undoes
+    that quoting exactly, so a path with a space, ``;`` or ``'`` comes back as
+    it was written. Lines from older versions (a ``'cmd with "quoted" path'``
+    wrapper, a trailing ``# tag``) read the same way. A line shlex cannot read
+    falls back to stripping one pair of outer quotes.
+    """
+    line = line.strip()
+    if not (line.startswith("alias ") and "=" in line):
+        return None
+    name, _, rest = line[6:].partition("=")
+    name, rest = name.strip(), rest.strip()
+    try:
+        words = shlex.split(rest, comments=True)
+    except ValueError:
+        words = []
+    if len(words) == 1:
+        return name, words[0]
+    if len(rest) > 1 and rest[0] == rest[-1] and rest[0] in "'\"":
+        rest = rest[1:-1]
+    return name, rest
+
+
+def command_words(command: str) -> list:
+    """The words of a command line an alias or a shim holds.
+
+    ``python "/p/x.py" --a`` (older versions) and ``python /p/x.py --a`` (now)
+    give the same list, so callers compare whole words, not substrings.
+    """
+    try:
+        words = shlex.split(command, posix=not host.IS_WINDOWS)
+    except ValueError:
+        words = command.split()
+    if host.IS_WINDOWS:   # non-posix mode keeps the quotes
+        words = [w[1:-1] if len(w) > 1 and w[0] == w[-1] and w[0] in "'\"" else w
+                 for w in words]
+    return words
+
+
 def _check_desktop_field(value: str, field: str) -> None:
     """Reject embedded newlines/NUL — they let a crafted value inject extra
     .desktop keys (e.g. an attacker-controlled Exec= line) since the writer
@@ -398,32 +445,9 @@ StartupWMClass={wm_class}
         if os.path.exists(aliases_file):
             with open(aliases_file, "r") as f:
                 for line in f:
-                    line = line.strip()
-                    if line.startswith("alias ") and "=" in line:
-                        # Parse: alias name='command'
-                        parts = line[6:].split("=", 1)
-                        if len(parts) == 2:
-                            name = parts[0].strip()
-                            cmd = parts[1].strip()
-                            # Strip a trailing unquoted comment (e.g. a tool's
-                            # own `  # marker` tag) before unwrapping. Without
-                            # this, a line like `alias n='cmd'  # tag` fails the
-                            # closing-quote test below, so the inner quotes are
-                            # kept and then double-wrapped on the next save —
-                            # corrupting the alias. Only strip the comment when
-                            # it sits outside a balanced quote (the quote count
-                            # before the `#` is even).
-                            hash_idx = cmd.find("#")
-                            if hash_idx > 0:
-                                before = cmd[:hash_idx]
-                                if before.count("'") % 2 == 0 and \
-                                   before.count('"') % 2 == 0:
-                                    cmd = before.strip()
-                            # Only strip outer wrapping quotes (not inner quotes in the command)
-                            if (cmd.startswith("'") and cmd.endswith("'")) or \
-                               (cmd.startswith('"') and cmd.endswith('"')):
-                                cmd = cmd[1:-1]
-                            aliases[name] = cmd
+                    parsed = parse_alias_line(line)
+                    if parsed:
+                        aliases[parsed[0]] = parsed[1]
         return aliases
 
     def _save_aliases(self, aliases: dict) -> None:
@@ -534,9 +558,9 @@ StartupWMClass={wm_class}
             self._install_windows_shims(alias_name, alias_cmd_args or [])
             return
 
-        cmd = f'{sys.executable} "{self.script_path}"'
-        if alias_cmd_args:
-            cmd += " " + " ".join(alias_cmd_args)
+        # Every word is quoted: an argument with a space or ";" stays one
+        # argument instead of becoming a second command when the alias runs.
+        cmd = quote_command([sys.executable, self.script_path, *(alias_cmd_args or [])])
 
         aliases = self._load_aliases()
         aliases[alias_name] = cmd
