@@ -70,6 +70,8 @@ def test_an_ordinary_clone_config_is_accepted(tmp_path) -> None:
     _git(repo, "config", "branch.main.remote", "origin")
     _git(repo, "config", "branch.main.merge", "refs/heads/main")
     _git(repo, "config", "user.name", "t")
+    _git(repo, "config", "releasecheck.config", "/x/release.toml")
+    _git(repo, "config", "branch.main.vscode-merge-base", "origin/main")
     assert sources.config_refusal(repo) is None
 
 

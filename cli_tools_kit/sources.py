@@ -126,7 +126,9 @@ _CONFIG_KEYS = frozenset((
     "core.repositoryformatversion", "core.filemode", "core.bare", "core.logallrefupdates",
     "core.ignorecase", "core.precomposeunicode", "core.symlinks",
     "extensions.objectformat", "remote.origin.url", "remote.origin.fetch",
-    "user.name", "user.email"))
+    "user.name", "user.email",
+    # Read only by the release_check hook; git ignores it.
+    "releasecheck.config"))
 
 
 def config_refusal(path) -> Optional[str]:
@@ -162,7 +164,8 @@ def config_refusal(path) -> Optional[str]:
         if len(parts) >= 3:
             section, sub, var = parts[0], ".".join(parts[1:-1]), parts[-1]
             key = f"{section}.{sub}.{var}"
-            if section == "branch" and var in ("remote", "merge"):
+            # vscode-merge-base is VS Code's own note; git ignores it.
+            if section == "branch" and var in ("remote", "merge", "vscode-merge-base"):
                 if var == "remote" and value != "origin":
                     return f"{path}: branch {sub} tracks '{value}', not origin"
                 continue
