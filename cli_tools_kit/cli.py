@@ -724,6 +724,7 @@ def run(*, identity: Optional[InstallerIdentity] = None,
         state.WINDOW_TITLE = window_title
     if discovery_roots is not None:
         state.DISCOVERY_ROOTS = discovery_roots
+        state.DISCOVERY_ROOTS_GIVEN = True
     if discoverer is not None:
         state.DISCOVERER = discoverer
     if prune is not None:

@@ -1,9 +1,10 @@
 """A checkout, a listing or a pin that arrives through a synced folder is not trusted.
 
-Round 2: a repo-local .git/config can run commands through git settings other
-than hooks and fsmonitor; a path pin does not make a repo trusted; a directory
-that is already there is not the repo the user picked; a wrapper that assigns
-``install_tool`` cannot bypass the pick; alias, MCP and opencode records.
+A repo-local .git/config can run commands through git settings other than hooks
+and fsmonitor; a path pin does not make a repo trusted; a directory that is
+already there is not the repo the user picked; a wrapper that assigns
+``install_tool`` cannot bypass the pick; alias, MCP and opencode records; a
+wrapper with no trusted repo left scans nothing.
 """
 
 from __future__ import annotations
@@ -393,3 +394,68 @@ def test_a_symlinked_root_still_counts_its_installs(tmp_path, monkeypatch, engin
     _alias(None, script, "tool")
     assert sources.installed_repos(link, IDENTITY) == {"tool"}
     assert sources.installed_repos(real, IDENTITY) == {"tool"}
+
+
+# --- prune keeps what it did not see ----------------------------------------------
+
+def test_prune_keeps_a_repo_whose_tools_were_not_found_this_run(listed) -> None:
+    repos = state.REPOS
+    sources._write_record(IDENTITY, {"alpha", "elsewhere"}, lambda *_: None)
+    seen_tool = SimpleNamespace(script_path=str(listed.root / "alpha" / "main.py"),
+                                source_repo="")
+    repos.prune([seen_tool], lambda t: False)          # alpha seen and unused, the other unseen
+    assert sources._read_record(IDENTITY) == {"elsewhere"}
+
+
+def test_prune_forgets_a_pinned_repo_under_both_names(listed) -> None:
+    repos = state.REPOS
+    sources._write_record(IDENTITY, {"BlogGen", "bloggen"}, lambda *_: None)
+    repos.dirs = {"BlogGen": "bloggen"}
+    tool = SimpleNamespace(script_path=str(listed.root / "bloggen" / "main.py"), source_repo="")
+    repos.prune([tool], lambda t: True)
+    assert sources._read_record(IDENTITY) == {"BlogGen", "bloggen"}
+    repos.prune([tool], lambda t: False)
+    assert sources._read_record(IDENTITY) == set()
+
+
+# --- no trusted repo left: nothing is scanned --------------------------------------
+
+def test_an_empty_root_list_from_a_wrapper_scans_nothing(tmp_path, monkeypatch,
+                                                         engine_state) -> None:
+    marks = tmp_path / "marks"
+    marks.mkdir()
+    _tool(tmp_path / "root", "dropped", marks)
+    monkeypatch.setattr(state, "ROOT_DIR", str(tmp_path / "root"))
+    monkeypatch.setattr(state, "DISCOVERY_ROOTS", [])
+    monkeypatch.setattr(state, "DISCOVERY_ROOTS_GIVEN", True, raising=False)
+    monkeypatch.setattr(state, "PRE_DISCOVERY", None)
+    monkeypatch.setattr(state, "REPOS", None)
+    assert discovery.discover_tools() == []
+    assert not (marks / "ran-dropped").exists()
+
+
+def test_without_given_roots_the_root_dir_is_still_scanned(tmp_path, monkeypatch,
+                                                           engine_state) -> None:
+    marks = tmp_path / "marks"
+    marks.mkdir()
+    _tool(tmp_path / "root", "plain", marks)
+    monkeypatch.setattr(state, "ROOT_DIR", str(tmp_path / "root"))
+    monkeypatch.setattr(state, "DISCOVERY_ROOTS", [])
+    monkeypatch.setattr(state, "PRE_DISCOVERY", None)
+    monkeypatch.setattr(state, "REPOS", None)
+    assert [t.name for t in discovery.discover_tools()] == ["plain"]
+
+
+def test_run_with_an_empty_root_list_remembers_that_it_was_given(tmp_path, monkeypatch,
+                                                                 sandbox_home, engine_state,
+                                                                 capsys) -> None:
+    from cli_tools_kit import gui_installer as gi
+    marks = tmp_path / "marks"
+    marks.mkdir()
+    _tool(tmp_path / "root", "dropped", marks)
+    monkeypatch.setattr(sys, "argv", ["installer.py", "--list"])
+    gi.run(root_dir=str(tmp_path / "root"), discovery_roots=[], identity=IDENTITY,
+           entry_script=str(tmp_path / "installer.py"))
+    assert "Discovered 0 tools" in capsys.readouterr().out
+    assert state.DISCOVERY_ROOTS_GIVEN
+    assert not (marks / "ran-dropped").exists()

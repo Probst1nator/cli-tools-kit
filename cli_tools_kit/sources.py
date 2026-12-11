@@ -147,8 +147,8 @@ def config_refusal(path) -> Optional[str]:
         return f"{path}: no .git/config"
     try:
         result = subprocess.run(["git", "--no-pager", "config", "--file", str(config),
-                                 "--list", "-z"], capture_output=True, text=True,
-                                timeout=30, env=git_env())
+                                 "--list", "-z"], capture_output=True, encoding="utf-8",
+                                errors="replace", timeout=30, env=git_env())
     except (OSError, subprocess.TimeoutExpired) as exc:
         return f"{path}: cannot read .git/config ({exc})"
     if result.returncode != 0:
@@ -955,6 +955,7 @@ class _Repos:
         self.trusted: set = set()
         self.available: dict = {}       # repo name -> its listed Source
         self.roots: List[str] = []      # the engine's discovery roots, filled in place
+        self.dirs: dict = {}            # source name -> directory name under the root
 
     def refresh_trust(self) -> None:
         self.trusted = installed_repos(self.root, self.identity) | _read_record(self.identity)
@@ -990,7 +991,7 @@ class _Repos:
         """
         record = _read_record(self.identity)
         base = self.root.resolve()
-        used = set()
+        seen, used = set(), set()
         for tool in tools:
             if getattr(tool, "source_repo", ""):
                 continue
@@ -998,9 +999,14 @@ class _Repos:
                 parts = Path(tool.script_path).resolve().relative_to(base).parts
             except (ValueError, OSError, RuntimeError):
                 continue
-            if len(parts) > 1 and in_use(tool):
-                used.add(parts[0])
-        gone = {name for name in record if name not in used}
+            if len(parts) > 1:
+                seen.add(parts[0])
+                if in_use(tool):
+                    used.add(parts[0])
+        # Only a repo whose tools were found this run and none of which is in use.
+        # One that was not found (outside the root, a probe that failed) is kept.
+        gone = {name for name in record
+                if self.dirs.get(name, name) in seen and self.dirs.get(name, name) not in used}
         if not gone:
             return
         _write_record(self.identity, record - gone, lambda *_: None)
@@ -1021,8 +1027,9 @@ class _Repos:
         try:
             result = subprocess.run(["git", "--no-pager", "config", "--file",
                                      str(directory / ".git" / "config"), "--get-all",
-                                     "remote.origin.url"], capture_output=True, text=True,
-                                    timeout=30, env=git_env())
+                                     "remote.origin.url"], capture_output=True,
+                                    encoding="utf-8", errors="replace", timeout=30,
+                                    env=git_env())
         except (OSError, subprocess.TimeoutExpired) as exc:
             return f"{directory}: cannot read its remote ({exc})"
 
@@ -1059,6 +1066,7 @@ class _Repos:
         marks = {name}
         if resolved[0].parent == self.root.resolve():
             marks.add(resolved[0].name)
+            self.dirs[name] = resolved[0].name
         _write_record(self.identity, _read_record(self.identity) | marks, lines.append)
         self.available.pop(name, None)
         if str(resolved[0]) not in self.roots:
@@ -1280,6 +1288,8 @@ def run_installer(config_path, argv=None, default_root_name: str = "tools", **ru
                                       trusted=repos.trusted)
         ready, available = split_available(expanded, repos.trusted, root)
         repos.available = {source.name: source for source in available}
+        repos.dirs = {source.name: Path(source.path).name for source in expanded
+                      if source.path}
         found: List[Tuple[str, str]] = []
         paths = resolve_sources(ready, root, refresh=refresh, clone=clone, log=log,
                                 pullable=found)

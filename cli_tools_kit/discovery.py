@@ -472,12 +472,15 @@ def discover_tools(run_pre: bool = True) -> List[ToolEntry]:
         with startup_timing.phase("pre-discovery hook (clone, pull)"):
             state.PRE_DISCOVERY(state.REFRESH_REPOS)
 
-    roots = state.DISCOVERY_ROOTS or [state.ROOT_DIR]
+    # A wrapper that passed its own roots and has none left (nothing trusted yet)
+    # scans nothing; it must not fall back to every directory of ROOT_DIR.
+    roots = state.DISCOVERY_ROOTS or ([] if state.DISCOVERY_ROOTS_GIVEN else [state.ROOT_DIR])
     # A single root_dir keeps the flat/tools_* layouts it has always used; the
     # category label of a tools_<cat>/ tree is only produced there. Several
     # roots mean repos of different shapes, so those get the wider walk.
-    discoverer = state.DISCOVERER or (_walk_tools_discoverer if state.DISCOVERY_ROOTS
-                                else _default_tools_discoverer)
+    discoverer = state.DISCOVERER or (
+        _walk_tools_discoverer if state.DISCOVERY_ROOTS or state.DISCOVERY_ROOTS_GIVEN
+        else _default_tools_discoverer)
 
     # Each tool is probed by spawning it with --advertise (a short-lived
     # subprocess that exits before its heavy imports). That makes discovery

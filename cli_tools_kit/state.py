@@ -75,6 +75,8 @@ CLAUDE_SKILLS_DIR = os.path.join(os.path.expanduser("~"), ".claude", "skills")
 # stays runnable standalone.
 WINDOW_TITLE = IDENTITY.display_title
 DISCOVERY_ROOTS: List[str] = []   # Set lazily in discover_tools() to [ROOT_DIR] if empty.
+DISCOVERY_ROOTS_GIVEN = False     # run(discovery_roots=...) was passed, even as an empty list.
+                                   # Then an empty list means "nothing to scan", not ROOT_DIR.
 DISCOVERER: Optional[Callable] = None  # callable(root) -> List[(entry_point_path, category)].
                                    # When None: the tools_* / main.py walk for a
                                    # single ROOT_DIR, and the wider

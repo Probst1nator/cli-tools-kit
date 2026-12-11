@@ -222,8 +222,8 @@ def install_available(tool: discovery.ToolEntry, skip_deps: bool = False) -> tup
         return False, found
     tools = discovery.probe_tree(found)
     if not tools:
-        return False, f"{tool.name}: cloned to {found}, but it holds no tool to install"
-    outputs, all_ok = [f"{tool.name}: cloned to {found}"], True
+        return False, f"{tool.name}: {found} holds no tool to install"
+    outputs, all_ok = [f"{tool.name}: using {found}"], True
     for real in tools:
         done, out = install_tool(real, skip_deps)
         all_ok = all_ok and done
@@ -292,6 +292,13 @@ def prune_repos(tools) -> None:
     def in_use(tool) -> bool:
         if is_installed(tool) or (tool.skill_name and _skill_installed(tool.skill_name)):
             return True
+        if tool.skill_name:
+            try:   # a wrapper's own skill targets (a link into another harness)
+                from . import tui_installer  # noqa: PLC0415
+                if any(t.installed(tool) for t in tui_installer.skill_targets()):
+                    return True
+            except Exception:
+                return True
         if tool.mcp_name:
             try:
                 from . import mcp_servers  # noqa: PLC0415

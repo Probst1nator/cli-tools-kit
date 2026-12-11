@@ -282,6 +282,8 @@ def check(force: bool = False, now: Optional[float] = None) -> List[Item]:
     for kind, name, path in repos:
         why = config_refusal(path)
         if why:
+            if REFUSED.get(str(path)) != why:   # once per reason, not at every start
+                print(f"upgrade check: {name} not checked ({why})", file=sys.stderr)
             REFUSED[str(path)] = why
             network_ok = True   # nothing to retry: the checkout is refused, not offline
             continue

@@ -120,6 +120,15 @@ Stability for what counts as the public surface.
   outside `[A-Za-z0-9_][A-Za-z0-9._-]{0,99}` is dropped.
 - `installed_repos` resolves the root and each script path, so a symlinked root
   still counts the installs under it.
+- A wrapper that passes `discovery_roots` and has none left (no repo trusted yet)
+  now scans nothing. The engine used to fall back to scanning `root_dir`, which
+  probed every directory of the root on a host where nothing was installed from
+  yet. New: `state.DISCOVERY_ROOTS_GIVEN`.
+- `installed-repos.json` is only pruned for repos whose tools were found in this
+  run; a repo outside the root or one that was not probed is kept. A tool whose
+  skill is installed through any configured skill target counts as installed.
+- The upgrade check prints one line to stderr when it skips a checkout whose
+  `.git/config` was refused (`upgrade.REFUSED` holds the reasons).
 
 ## [1.7.2] - 2026-11-08
 
