@@ -320,13 +320,14 @@ def is_ours(target_key: str, name: str, have: Optional[List[str]],
             argv: Sequence[str]) -> bool:
     """May the kit replace or remove *have*, the command a harness runs as *name*?
 
-    Yes when it is the command this kit registered there, or the one the tool
-    advertises now (that is what the kit would install). An empty *have* (a
-    server the kit could not read) never is.
+    Yes only when it is the command this kit registered there (its record). A
+    server with the same command that the kit did not write is not adopted: the
+    command is not proof of who registered it. An empty *have* (a server the kit
+    could not read) never is. *argv* is kept for callers; it is not compared.
     """
     if not have:
         return False
-    return have == [str(a) for a in argv] or have == _records().get(f"{target_key}/{name}")
+    return have == _records().get(f"{target_key}/{name}")
 
 
 def registered_with(name: str, targets_: List[McpTarget],
@@ -399,8 +400,6 @@ def apply(name: str, argv: Sequence[str], want: bool, targets_: List[McpTarget],
             ours = have is None or is_ours(target.key, name, have, argv)
             todo = action(have, argv, want, add_missing, ours)
             if todo is None:
-                if want and have == argv:
-                    record(target.key, name, argv)   # the command the kit would write
                 continue
             if todo == "foreign":
                 log(f"MCP server {name} on {target.label} runs another command that "

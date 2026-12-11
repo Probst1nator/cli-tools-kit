@@ -3896,7 +3896,7 @@ class InstallerApp:
 
                 if should_be and not currently:
                     log(f"Installing: {tool.name}")
-                    success, output = install.install_tool(tool)
+                    success, output = install.install_row(tool)
                     if success:
                         installed += 1
                         log(f"  ✓ {tool.name} installed", "success")
@@ -3923,7 +3923,7 @@ class InstallerApp:
                             del aliases[old_alias]
                             install._save_aliases(aliases)
                     # Then install with new metadata
-                    success, output = install.install_tool(tool)
+                    success, output = install.install_row(tool)
                     if success:
                         updated += 1
                         log(f"  ✓ {tool.name} updated", "success")
@@ -4026,6 +4026,8 @@ class InstallerApp:
                 counts["mcp_removed"] += done["removed"]
                 counts["errors"] += done["errors"]
 
+            if removed:
+                install.prune_repos(self.tools)
             install.refresh_desktop_database()
         except Exception as e:
             counts["errors"] += 1
@@ -4419,7 +4421,7 @@ class InstallerApp:
             # Every installed tool
             for tool in installed_tools:
                 log(f"Updating: {tool.name}")
-                success, output = install.install_tool(tool, skip_deps=skip_deps)
+                success, output = install.install_row(tool, skip_deps=skip_deps)
                 if success:
                     updated += 1
                     log(f"  ✓ {tool.name} updated", "success")

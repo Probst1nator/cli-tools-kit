@@ -36,7 +36,7 @@ Stability for what counts as the public surface.
   A wrapper that sets `discovery_roots` itself is not covered.
 - MCP servers are replaced or removed only when the command in the harness is
   the one this kit registered (recorded in `mcp-registered.json` in the
-  installer's config directory) or the one the tool advertises now. A server
+  installer's config directory). A server
   of the same name that the user registered used to be replaced on install and
   deleted on untick. `--uninstall-all` also removed servers of tools that were
   not installed; it now covers installed tools only. The MCP box no longer
@@ -68,6 +68,58 @@ Stability for what counts as the public surface.
   `..` segment is refused.
 - git runs with `core.fsmonitor=false` next to the hook and transport limits, so
   a `.git/config` written by another machine cannot run a command on a pull.
+- A checkout is read before any fetch or pull (`--refresh`, the upgrade check, the
+  upgrade itself, also the installer's own checkout). Its `.git/config` may hold
+  only the plain keys a clone writes (`core.repositoryformatversion`,
+  `core.filemode`, `core.bare=false`, `core.logallrefupdates`, `core.ignorecase`,
+  `core.precomposeunicode`, `core.symlinks`, `extensions.objectformat`,
+  `remote.origin.url`, `remote.origin.fetch`, `branch.*.remote=origin`,
+  `branch.*.merge`, `user.name`, `user.email`) and `remote.origin.url` must be
+  an https URL. Other keys (`filter.*`, `core.sshCommand`, `core.gitProxy`,
+  `credential.*`, `include.*`, `url.*.insteadOf` and the like) can make git run
+  a command, so the checkout is refused with a message and not fetched. A clone
+  that you gave such a setting by hand is now refused at `--refresh`; remove the
+  key, or update that checkout yourself. git also runs with `--no-pager`, only
+  https as a transport, `gc.auto=0`, `maintenance.auto=false`, no submodule
+  recursion, and never asks for a password (`GIT_TERMINAL_PROMPT=0`, empty
+  `GIT_ASKPASS`). Your own credential helper still applies.
+- A `path` pin in `installer.local.toml` only says where a listed repo lives.
+  It no longer makes the repo trusted: the repo still has to be one the user
+  installed from. A wrapper can mark a local directory it offers with
+  `Source(listed=True)` to get the same treatment.
+- Picking a listed repo whose directory already exists uses it only when its
+  `remote.origin.url` is the listing's clone URL (and its config passes the check
+  above). Otherwise the pick is refused and names the directory.
+- The `install_available` step no longer depends on how a wrapper hooks
+  `install_tool`. The window, the text screen, `--apply` and the upgrade call
+  `install.install_row`, which sends a listed row to `install_available` first.
+  A wrapper that assigns `install_tool` directly can no longer run a script of
+  a repo that is not cloned yet.
+- Alias names must match `^[A-Za-z0-9_][A-Za-z0-9_.:+-]*$` and an alias argument
+  may not contain a newline, carriage return or NUL. Both the writer and the
+  reader enforce it: a line whose name fails is skipped.
+- A recorded MCP server is one the kit installed itself. A server with the same
+  command that the kit did not register is no longer adopted when the tool
+  advertises that command. Upgrade note: a server registered by an older kit
+  version has no record, so it now counts as foreign. The kit leaves it alone
+  and does not tick its box. To manage it again, remove it by hand (`claude mcp
+  remove NAME -s user`, or delete the entry under `mcp` in the opencode config)
+  and tick the box once.
+- The opencode skill marks are keyed by the tool and the skill name, so a second
+  tool that advertises the same `skill_name` cannot replace or remove the copy
+  of the first. The file moved from the cache directory to the config
+  directory (`opencode-skills.json`). An older file is moved on first use, and
+  an entry is taken over only by a tool whose files hash to the stored signature.
+- `installed-repos.json` forgets a repo when none of its tools is installed any
+  more (removal in a screen, `--apply`, `--uninstall-all`). It is listed as
+  available again.
+- `--apply NAME` matches an available (listed, not installed) row only by its
+  exact repo name, and only when no row of an installed tool answers to NAME.
+- A listing's `description` and topics are shown as one clean line (control
+  and format characters removed, 200 characters at most). A listed repo name
+  outside `[A-Za-z0-9_][A-Za-z0-9._-]{0,99}` is dropped.
+- `installed_repos` resolves the root and each script path, so a symlinked root
+  still counts the installs under it.
 
 ## [1.7.2] - 2026-11-08
 

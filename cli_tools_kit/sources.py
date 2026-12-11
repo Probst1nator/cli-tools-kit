@@ -81,6 +81,7 @@ import shutil
 import subprocess
 import sys
 import time
+import unicodedata
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -91,13 +92,95 @@ __all__ = ["Source", "OrgSource", "load_sources", "expand_org_sources",
            "resolve_sources", "run_installer", "local_root", "save_local_root",
            "default_root"]
 
-# Neutralise the ext:: and file:// transports, any hook and the fsmonitor
-# command a repo-local .git/config can set, so fetching or pulling a repo
-# cannot turn into running code from it.
-GIT_SAFE = ("-c", "protocol.ext.allow=never",
+# Pinned on every git call: only https is a transport, no hook, fsmonitor, pager,
+# auto gc or auto maintenance runs. A repo-local .git/config can set more than
+# these (filters, ssh and proxy commands, credential helpers), so a checkout is
+# also read with :func:`config_refusal` before anything is fetched or pulled.
+GIT_SAFE = ("--no-pager",
+            "-c", "protocol.allow=never",
+            "-c", "protocol.https.allow=always",
+            "-c", "protocol.ext.allow=never",
             "-c", "protocol.file.allow=never",
             "-c", "core.hooksPath=/dev/null",
-            "-c", "core.fsmonitor=false")
+            "-c", "core.fsmonitor=false",
+            "-c", "gc.auto=0",
+            "-c", "maintenance.auto=false",
+            "-c", "submodule.recurse=false",
+            "-c", "fetch.recurseSubmodules=false")
+
+
+def git_env() -> dict:
+    """The environment for a git call: never ask for a password.
+
+    An empty GIT_ASKPASS also stops git from falling back to SSH_ASKPASS. The
+    user's own credential helpers (global config) stay in effect.
+    """
+    return dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="", SSH_ASKPASS="",
+                GCM_INTERACTIVE="never")
+
+
+# The keys a checkout's own .git/config may hold. Every other key can make git
+# run a command (filter.*, core.sshCommand, core.gitProxy, credential.*, include.*)
+# or redirect it (url.*.insteadOf, core.worktree), so the checkout is refused.
+_CONFIG_KEYS = frozenset((
+    "core.repositoryformatversion", "core.filemode", "core.bare", "core.logallrefupdates",
+    "core.ignorecase", "core.precomposeunicode", "core.symlinks",
+    "extensions.objectformat", "remote.origin.url", "remote.origin.fetch",
+    "user.name", "user.email"))
+
+
+def config_refusal(path) -> Optional[str]:
+    """Why git must not fetch or pull the checkout at ``path``, or None.
+
+    Reads ``<path>/.git/config`` with ``git config --file``, which follows no
+    include and runs nothing. The keys must be on a short allow list (see
+    ``_CONFIG_KEYS``), ``remote.origin.url`` must be an https URL, a branch may
+    only track ``origin``. The checkout must have a plain ``.git`` directory.
+    """
+    gitdir = Path(path) / ".git"
+    if gitdir.is_symlink() or not gitdir.is_dir():
+        return f"{path}: .git is not a plain directory"
+    if (gitdir / "commondir").exists():
+        return f"{path}: .git/commondir redirects the repository"
+    config = gitdir / "config"
+    if not config.is_file():
+        return f"{path}: no .git/config"
+    try:
+        result = subprocess.run(["git", "--no-pager", "config", "--file", str(config),
+                                 "--list", "-z"], capture_output=True, text=True,
+                                timeout=30, env=git_env())
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return f"{path}: cannot read .git/config ({exc})"
+    if result.returncode != 0:
+        return f"{path}: cannot read .git/config"
+    urls = 0
+    for record in result.stdout.split("\0"):
+        if not record:
+            continue
+        name, _, value = record.partition("\n")
+        parts = name.split(".")
+        if len(parts) >= 3:
+            section, sub, var = parts[0], ".".join(parts[1:-1]), parts[-1]
+            key = f"{section}.{sub}.{var}"
+            if section == "branch" and var in ("remote", "merge"):
+                if var == "remote" and value != "origin":
+                    return f"{path}: branch {sub} tracks '{value}', not origin"
+                continue
+        else:
+            key = name
+        if key not in _CONFIG_KEYS:
+            return f"{path}: .git/config sets '{name}', which is not allowed"
+        if key == "core.bare" and value != "false":
+            return f"{path}: .git/config core.bare is not false"
+        if key == "extensions.objectformat" and value.lower() not in ("sha1", "sha256"):
+            return f"{path}: .git/config extensions.objectformat '{value}' is not sha1 or sha256"
+        if key == "remote.origin.url":
+            urls += 1
+            if not value.lower().startswith("https://"):
+                return f"{path}: remote.origin.url is not an https:// URL"
+    if not urls:
+        return f"{path}: .git/config has no remote.origin.url"
+    return None
 
 
 @dataclass(frozen=True)
@@ -435,6 +518,25 @@ def _write_org_cache(cache_dir, org: str, topic: str, repos: Sequence[dict],
         log(f"{org}: the listing was not cached ({exc})")
 
 
+DESCRIPTION_MAX = 200
+
+
+def clean_text(text, limit: int = DESCRIPTION_MAX) -> str:
+    """Text from a listing as one line of display text.
+
+    Control and format characters (ANSI escapes, bidi overrides, newlines) become
+    spaces, runs of spaces collapse, and the result is cut to ``limit`` characters.
+    """
+    text = " ".join("".join(" " if unicodedata.category(ch)[0] == "C" else ch
+                            for ch in str(text)).split())
+    return text if len(text) <= limit else text[:limit - 1] + "…"
+
+
+# What GitHub allows in a repo name. A listing is untrusted, so a name outside this
+# set is dropped before it can be shown, used as a directory name or in a shortcut.
+_REPO_NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}\Z")
+
+
 def _age(seconds: float) -> str:
     """"2h ago", "3 days ago" — how long ago a listing was fetched."""
     delta = max(0.0, time.time() - seconds)
@@ -455,7 +557,8 @@ def _selected(entry: OrgSource, repos: Sequence[dict]) -> List[dict]:
     chosen = []
     for repo in repos:
         name = repo.get("name")
-        if not name or repo.get("archived"):
+        if (not isinstance(name, str) or not _REPO_NAME_RE.match(name)
+                or repo.get("archived")):
             continue
         topics = repo.get("topics") or []
         if entry.topic not in topics:
@@ -578,8 +681,8 @@ def expand_org_sources(sources: Sequence, *, refresh: bool = False, cache_dir,
             log(f"{source.org}: {len(kept)} repos tagged {source.topic} "
                 f"({provenance})")
             derived = [Source(name=repo["name"], url=repo.get("clone_url"), listed=True,
-                              description=str(repo.get("description") or ""),
-                              topics=tuple(t for t in repo.get("topics") or []
+                              description=clean_text(repo.get("description") or ""),
+                              topics=tuple(clean_text(t, 50) for t in repo.get("topics") or []
                                            if isinstance(t, str)))
                        for repo in kept]
         # A local pin wins over the clone URL, so the checkout on this machine
@@ -604,7 +707,8 @@ def expand_org_sources(sources: Sequence, *, refresh: bool = False, cache_dir,
 
 def _git(*args):
     try:
-        result = subprocess.run(["git", *GIT_SAFE, *args], capture_output=True, text=True)
+        result = subprocess.run(["git", *GIT_SAFE, *args], capture_output=True, text=True,
+                                env=git_env())
     except OSError as exc:
         return False, str(exc)
     return result.returncode == 0, (result.stdout + result.stderr).strip()
@@ -662,6 +766,10 @@ def _resolve_one(source: Source, root: Path, refresh: bool, log: Callable,
         return None
     if target.is_dir():
         if refresh and clone and _pullable(source, root):
+            why = config_refusal(target)
+            if why:
+                log(f"{source.name}: not updated, refused ({why})")
+                return target.resolve()
             ok, out = _git("-C", str(target), "pull", "--ff-only")
             # A pull can fail for reasons the user cannot fix here: the remote
             # is gone, the network is down, the history diverged. One line, and
@@ -750,31 +858,53 @@ def installed_repos(root, identity=None) -> set:
     nobody installed from is only a directory.
     """
     from . import sweep  # noqa: PLC0415 — keeps the import graph flat
-    base = Path(os.path.expanduser(str(root))).absolute()
+    # Both sides resolved, so a symlinked root still counts its installs.
+    base = Path(os.path.expanduser(str(root))).resolve()
     names = set()
     for script in sweep.installed_scripts(identity):
         try:
-            relative = Path(script).relative_to(base)
-        except ValueError:
+            relative = Path(script).resolve().relative_to(base)
+        except (ValueError, OSError, RuntimeError):
             continue
         if len(relative.parts) > 1:
             names.add(relative.parts[0])
     return names
 
 
-def split_available(expanded: Sequence[Source], trusted: Collection[str]
+def _is_trusted(source: Source, trusted: Collection[str], root=None) -> bool:
+    """Whether the user has installed from this source.
+
+    By name, or, for a source a ``path`` pin redirects, by the name of the
+    directory the pin names when it sits directly under ``root``. A pin only says
+    where a repo lives; it never makes the repo trusted.
+    """
+    if source.name in trusted:
+        return True
+    if source.path and root is not None:
+        try:
+            real = Path(source.path).resolve()
+            return (real.parent == Path(os.path.expanduser(str(root))).resolve()
+                    and real.name in trusted)
+        except (OSError, RuntimeError):
+            return False
+    return False
+
+
+def split_available(expanded: Sequence[Source], trusted: Collection[str], root=None
                     ) -> Tuple[List[Source], List[Source]]:
     """``(ready, available)``: what may be resolved and what may only be shown.
 
     A listed repo is *available* until the user installs from it: its code is
-    neither cloned nor run. It is *ready* when it is in ``trusted`` or the
-    user pinned a local ``path`` for it. A source from a config file (an
-    explicit ``[[source]]``) is always ready: whoever ships the installer named it.
+    neither cloned nor run. It is *ready* only when it is in ``trusted`` (see
+    :func:`_is_trusted`). A ``path`` pin does not change that. A source from a
+    config file (an explicit ``[[source]]``) is always ready: whoever ships the
+    installer named it. A wrapper can mark a local directory ``listed=True``
+    to get the same treatment for it.
     """
     ready: List[Source] = []
     available: List[Source] = []
     for source in expanded:
-        if source.listed and not source.path and source.name not in trusted:
+        if source.listed and not _is_trusted(source, trusted, root):
             available.append(source)
         else:
             ready.append(source)
@@ -851,18 +981,85 @@ class _Repos:
                 tags=["CLI"], alias=name, source_repo=name))
         return rows
 
+    def prune(self, tools: Sequence, in_use: Callable) -> None:
+        """Forget the recorded repos none of whose tools is installed any more.
+
+        ``tools`` are the discovered tools, ``in_use(tool)`` says whether one still
+        has a shortcut, alias, skill or MCP server. The repo goes back to being
+        listed only. Shortcuts and aliases count for the repos they name either way.
+        """
+        record = _read_record(self.identity)
+        base = self.root.resolve()
+        used = set()
+        for tool in tools:
+            if getattr(tool, "source_repo", ""):
+                continue
+            try:
+                parts = Path(tool.script_path).resolve().relative_to(base).parts
+            except (ValueError, OSError, RuntimeError):
+                continue
+            if len(parts) > 1 and in_use(tool):
+                used.add(parts[0])
+        gone = {name for name in record if name not in used}
+        if not gone:
+            return
+        _write_record(self.identity, record - gone, lambda *_: None)
+        self.refresh_trust()
+
+    def _check_existing(self, source: Source, directory: Path) -> Optional[str]:
+        """Why a directory that is already there is not the repo the user picked, or None.
+
+        A listed repo with a clone URL is only used when the checkout's own
+        remote is that URL; anyone can drop a directory of that name into a
+        synced tree. A local directory without a URL is accepted: the pick is the consent.
+        """
+        if not source.url:
+            return None
+        why = config_refusal(directory)
+        if why:
+            return why
+        try:
+            result = subprocess.run(["git", "--no-pager", "config", "--file",
+                                     str(directory / ".git" / "config"), "--get-all",
+                                     "remote.origin.url"], capture_output=True, text=True,
+                                    timeout=30, env=git_env())
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            return f"{directory}: cannot read its remote ({exc})"
+
+        def norm(url: str) -> str:
+            url = url.strip().rstrip("/")
+            return (url[:-4] if url.endswith(".git") else url).rstrip("/").lower()
+
+        urls = [norm(line) for line in result.stdout.splitlines() if line.strip()]
+        if urls != [norm(source.url)]:
+            return (f"{directory} already exists and its remote is not "
+                    f"{source.url}; move it away or install from it by hand")
+        return None
+
     def fetch(self, name: str) -> Tuple[bool, str]:
-        """Clone one listed repo, the user's pick. ``(True, path)`` or ``(False, why)``."""
+        """Clone one listed repo, the user's pick. ``(True, path)`` or ``(False, why)``.
+
+        A directory that is already there is used only when it is the listed repo's
+        own checkout (see :meth:`_check_existing`).
+        """
         source = self.available.get(name)
         if source is None:
             return False, f"{name}: not in the listing"
         lines: List[str] = []
+        existing = Path(source.path) if source.path else _target_for(name, self.root)
+        if existing is not None and existing.is_dir() and name not in self.trusted:
+            why = self._check_existing(source, existing)
+            if why:
+                return False, f"{name}: refused ({why})"
         resolved = resolve_sources([dataclasses.replace(source, listed=False)], self.root,
                                    log=lines.append)
         if not resolved:
             return False, "\n".join(lines) or f"{name}: not cloned"
         self.trusted.add(name)
-        _write_record(self.identity, _read_record(self.identity) | {name}, lines.append)
+        marks = {name}
+        if resolved[0].parent == self.root.resolve():
+            marks.add(resolved[0].name)
+        _write_record(self.identity, _read_record(self.identity) | marks, lines.append)
         self.available.pop(name, None)
         if str(resolved[0]) not in self.roots:
             self.roots.append(str(resolved[0]))
@@ -1081,7 +1278,7 @@ def run_installer(config_path, argv=None, default_root_name: str = "tools", **ru
         expanded = expand_org_sources(sources, refresh=refresh, cache_dir=cache_dir,
                                       root=root, clone=clone, log=log,
                                       trusted=repos.trusted)
-        ready, available = split_available(expanded, repos.trusted)
+        ready, available = split_available(expanded, repos.trusted, root)
         repos.available = {source.name: source for source in available}
         found: List[Tuple[str, str]] = []
         paths = resolve_sources(ready, root, refresh=refresh, clone=clone, log=log,

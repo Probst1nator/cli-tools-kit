@@ -148,6 +148,8 @@ def cli_uninstall_all(tools: List[discovery.ToolEntry]):
             else:
                 print(f"  [ERR] {tool.name}: {output}")
 
+    if removed:
+        install.prune_repos(tools)
     install.refresh_desktop_database()
     print(f"\nDone. Removed {removed} shortcuts.\n")
 
@@ -293,7 +295,7 @@ def cli_update_all(tools: List[discovery.ToolEntry]) -> int:
     for tool in installed_tools:
         label = f"  Updating {tool.name}..."
         print(f"{label:<{max_name_len + 15}}", end=" ", flush=True)
-        success, output = install.install_tool(tool, skip_deps=True)
+        success, output = install.install_row(tool, skip_deps=True)
         if success:
             print("[OK]")
             updated += 1
@@ -364,7 +366,7 @@ def cli_check() -> int:
         #     Skipped entirely when CHECK_RECONCILE_SHORTCUTS is False (a tree
         #     whose --install has login-unsafe side effects, e.g. AutomatedAlchemy).
         if state.CHECK_RECONCILE_SHORTCUTS and shortcut_installed and install.needs_update(t):
-            ok, out = install.install_tool(t, skip_deps=True)
+            ok, out = install.install_row(t, skip_deps=True)
             if not ok:
                 failed.append(f"{t.name}: shortcut ({(out.splitlines() or ['failed'])[-1]})")
             elif not install.needs_update(t):

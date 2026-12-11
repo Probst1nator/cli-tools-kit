@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Tuple
 
 from . import discovery, install, state
-from .sources import GIT_SAFE, GITHUB_API
+from .sources import GIT_SAFE, GITHUB_API, config_refusal, git_env
 
 KIT = "cli-tools-kit"
 # Where the kit's release tags (v1.7.1, ...) live. Hard-coded like the API host,
@@ -80,8 +80,7 @@ def _git(path, *args, timeout: int = 60) -> Tuple[bool, str]:
     # No credential prompt: a private repo without stored credentials must fail,
     # not wait on a terminal or open a password dialog at every start. An empty
     # GIT_ASKPASS also stops git from falling back to SSH_ASKPASS (ksshaskpass).
-    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="", SSH_ASKPASS="",
-               GCM_INTERACTIVE="never")
+    env = git_env()
     try:
         result = subprocess.run(["git", *GIT_SAFE, "-C", str(path), *args],
                                 capture_output=True, encoding="utf-8", errors="replace",
@@ -109,7 +108,18 @@ def behind(path) -> Optional[int]:
     return int(out) if ok and out.isdigit() else None
 
 
+# Checkouts whose .git/config was refused, path -> why. Filled by :func:`check` and
+# :func:`upgrade`; a refused checkout is neither fetched nor pulled.
+REFUSED: Dict[str, str] = {}
+
+
 def fetch(path) -> bool:
+    """``git fetch`` in ``path``, unless its own .git/config could run a command."""
+    why = config_refusal(path)
+    if why:
+        REFUSED[str(path)] = why
+        return False
+    REFUSED.pop(str(path), None)
     return _git(path, "fetch", "--quiet", timeout=120)[0]
 
 
@@ -270,6 +280,11 @@ def check(force: bool = False, now: Optional[float] = None) -> List[Item]:
     items: List[Item] = []
 
     for kind, name, path in repos:
+        why = config_refusal(path)
+        if why:
+            REFUSED[str(path)] = why
+            network_ok = True   # nothing to retry: the checkout is refused, not offline
+            continue
         if online and fetch(path):
             network_ok = True
         count = behind(path)
@@ -338,6 +353,11 @@ def upgrade(items: Sequence[Item], tools: Sequence[discovery.ToolEntry],
         if item.kind == "kit":
             continue
         log(f"Pulling {item.name} ({item.detail})", "header")
+        why = config_refusal(item.path)
+        if why:
+            errors += 1
+            log(f"  ✗ {item.name} not pulled: refused ({why})", "error")
+            continue
         ok, out = _git(item.path, "pull", "--ff-only", timeout=300)
         if ok:
             changed = True
@@ -388,7 +408,7 @@ def upgrade(items: Sequence[Item], tools: Sequence[discovery.ToolEntry],
         if not install.is_installed(tool):
             continue
         log(f"Reinstalling {tool.name}")
-        ok, out = install.install_tool(tool)
+        ok, out = install.install_row(tool)
         if ok:
             log(f"  ✓ {tool.name} reinstalled", "success")
         else:

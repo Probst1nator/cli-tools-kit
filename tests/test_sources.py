@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -29,7 +30,13 @@ def _write(path: Path, body: str) -> Path:
 def _repo(path: Path) -> Path:
     """A directory that looks like a checkout."""
     (path / ".git").mkdir(parents=True, exist_ok=True)
+    (path / ".git" / "config").write_text(
+        "[core]\n\trepositoryformatversion = 0\n[remote \"origin\"]\n"
+        "\turl = https://example.invalid/lab.git\n", encoding="utf-8")
     return path
+
+
+_REAL_RUN = subprocess.run
 
 
 def _fake_git(record: list, ok: bool = True):
@@ -40,6 +47,8 @@ def _fake_git(record: list, ok: bool = True):
         stderr = "" if ok else "fatal: could not read Username\n"
 
     def run(cmd, **kwargs):
+        if "--file" in cmd:     # reading a checkout's config is not a git action under test
+            return _REAL_RUN(cmd, **kwargs)
         record.append(cmd)
         if ok and "clone" in cmd:
             _repo(Path(cmd[-1]))
@@ -141,7 +150,7 @@ def test_missing_path_falls_through_to_the_clone(tmp_path: Path, monkeypatch) ->
     source = Source(name="org/lab", url="https://example.invalid/lab.git",
                     path=str(tmp_path / "gone"))
     assert resolve_sources([source], tmp_path / "root") == [tmp_path / "root" / "org" / "lab"]
-    assert calls[0][:2] == ["git", "-c"]
+    assert calls[0][:2] == ["git", "--no-pager"]
     assert "clone" in calls[0]
     # The transports that turn a fetch into code execution are off.
     assert "protocol.ext.allow=never" in calls[0]
@@ -173,7 +182,8 @@ def test_a_failed_pull_keeps_the_clone_as_a_discovery_root(tmp_path: Path,
         stdout = ""
         stderr = ("fatal: repository 'https://example.invalid/lab.git/' not found\n")
 
-    monkeypatch.setattr(sources.subprocess, "run", lambda cmd, **kw: Result())
+    monkeypatch.setattr(sources.subprocess, "run",
+                        lambda cmd, **kw: _REAL_RUN(cmd, **kw) if "--file" in cmd else Result())
     lines: list = []
     source = Source(name="org/lab", url="https://example.invalid/lab.git")
     assert resolve_sources([source], tmp_path / "root", refresh=True,

@@ -7,6 +7,7 @@ Provides a reusable ToolInstaller class that handles:
 """
 
 import os
+import re
 import shlex
 import shutil
 import stat
@@ -44,6 +45,8 @@ def parse_alias_line(line: str):
         return None
     name, _, rest = line[6:].partition("=")
     name, rest = name.strip(), rest.strip()
+    if not valid_alias_name(name):
+        return None
     try:
         words = shlex.split(rest, comments=True)
     except ValueError:
@@ -69,6 +72,28 @@ def command_words(command: str) -> list:
         words = [w[1:-1] if len(w) > 1 and w[0] == w[-1] and w[0] in "'\"" else w
                  for w in words]
     return words
+
+
+# An alias name is a shell word: letters, digits and a few punctuation marks, never
+# a space, quote, ";" or "$". The file it goes into is sourced by the user's shell.
+ALIAS_NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.:+-]*\Z")
+
+
+def valid_alias_name(name) -> bool:
+    return isinstance(name, str) and bool(ALIAS_NAME_RE.match(name))
+
+
+def check_alias(name, args) -> None:
+    """Refuse an alias name or argument that could break out of the alias line.
+
+    Quoting protects the shell, but a newline or NUL still splits the line the
+    installer reads back, so those are rejected in every argument.
+    """
+    if not valid_alias_name(name):
+        raise ValueError(f"alias name {name!r} must match {ALIAS_NAME_RE.pattern}")
+    for i, arg in enumerate(args or []):
+        if any(c in str(arg) for c in "\n\r\0"):
+            raise ValueError(f"alias argument {i} must not contain a newline or NUL")
 
 
 def _check_desktop_field(value: str, field: str) -> None:
@@ -463,6 +488,8 @@ StartupWMClass={wm_class}
             f.write("# Source this file in your .bashrc/.zshrc:\n")
             f.write(f"#   [ -f {aliases_file} ] && source {aliases_file}\n\n")
             for name, cmd in sorted(aliases.items()):
+                if not valid_alias_name(name) or any(c in cmd for c in "\n\r\0"):
+                    continue
                 f.write(f"alias {name}={shlex.quote(cmd)}\n")
 
     def _ensure_bashrc_sources_aliases(self) -> bool:
@@ -553,6 +580,7 @@ StartupWMClass={wm_class}
         # a tool's alias auto-inject flags (e.g. --clip) that should NOT be
         # passed through during --install / .desktop launches.
         alias_cmd_args = m.alias_args if m.alias_args is not None else m.args
+        check_alias(alias_name, alias_cmd_args)
 
         if host.IS_WINDOWS:
             self._install_windows_shims(alias_name, alias_cmd_args or [])

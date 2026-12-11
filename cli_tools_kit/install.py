@@ -12,7 +12,7 @@ from . import discovery
 from . import host
 from . import plugins
 from . import state
-from .tool_installer import command_words, parse_alias_line
+from .tool_installer import command_words, parse_alias_line, valid_alias_name
 
 
 def _skill_installed(skill_name: str) -> bool:
@@ -115,6 +115,8 @@ def _save_aliases(aliases: dict) -> None:
         f.write("# Source this file in your .bashrc/.zshrc:\n")
         f.write(f"#   [ -f {state.ALIASES_FILE} ] && source {state.ALIASES_FILE}\n\n")
         for name, cmd in sorted(aliases.items()):
+            if not valid_alias_name(name) or any(c in cmd for c in "\n\r\0"):
+                continue   # never written, so it cannot be read back or sourced
             # shlex.quote so an inner quote (e.g. the `"` around the script
             # path) survives the round-trip instead of being written into a
             # raw '{cmd}' wrapper that leaves the inner quote unbalanced.
@@ -265,6 +267,44 @@ def install_tool(tool: discovery.ToolEntry, skip_deps: bool = False) -> tuple[bo
             return False, output or f"Exit code: {result.returncode}"
     except Exception as e:
         return False, str(e)
+
+
+def install_row(tool: discovery.ToolEntry, skip_deps: bool = False) -> tuple[bool, str]:
+    """Install one row, whatever a wrapper did to ``install_tool``.
+
+    Every screen and ``--apply`` call this, not ``install_tool``. A row for a
+    listed repo that is not installed (``source_repo``) always goes to
+    :func:`install_available` first, so a wrapper that assigned its own
+    ``install_tool`` cannot run an unfetched repo's script. Any other row goes
+    to ``install_tool`` as it is bound now, hooks included.
+    """
+    if tool.source_repo:
+        return install_available(tool, skip_deps)
+    return install_tool(tool, skip_deps)
+
+
+def prune_repos(tools) -> None:
+    """After a removal: forget the listed repos none of whose tools is installed."""
+    repos = state.REPOS
+    if repos is None:
+        return
+
+    def in_use(tool) -> bool:
+        if is_installed(tool) or (tool.skill_name and _skill_installed(tool.skill_name)):
+            return True
+        if tool.mcp_name:
+            try:
+                from . import mcp_servers  # noqa: PLC0415
+                return bool(mcp_servers.registered_with(
+                    tool.mcp_name, mcp_servers.targets(), tool.mcp_command))
+            except Exception:  # an unreadable config counts as in use
+                return True
+        return False
+
+    try:
+        repos.prune(list(tools), in_use)
+    except Exception:  # forgetting is housekeeping; never fail a removal over it
+        pass
 
 
 def remove_tool(tool: discovery.ToolEntry) -> tuple[bool, str]:

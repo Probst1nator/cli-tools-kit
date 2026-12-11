@@ -236,7 +236,9 @@ def test_apply_adds_new_harnesses_only_when_asked() -> None:
     mcp_servers.apply("esc", ARGV, True, targets, log=quiet)
     assert have["b"] == {"esc": ARGV}
     done = mcp_servers.apply("esc", ARGV, False, targets, log=quiet)
-    assert done["removed"] == 3 and not any(have.values())
+    # "a" runs the same command but the kit never registered it there: foreign.
+    assert done["removed"] == 2 and have["a"] == {"esc": ARGV}
+    assert not have["b"] and not have["c"]
 
 
 # --- advertise and discovery -------------------------------------------------------
@@ -300,6 +302,7 @@ def test_tui_mcp_plan_follows_the_window(monkeypatch: pytest.MonkeyPatch) -> Non
     monkeypatch.setattr(gi, "needs_update", lambda t: False)
     a, b = _fake_target({"esc": ARGV}), _fake_target({})
     a, b = a._replace(key="a"), b._replace(key="b")
+    mcp_servers.record("a", "esc", ARGV)     # the kit registered it there
     (row,) = tui.default_rows([_tool()], mcp_targets=[a, b])
     assert row.mcp and row.mcp_was
     assert tui.plan([row], [], set(), [a, b], {"b"}) == []
@@ -320,6 +323,7 @@ def test_tui_refresh_reads_the_mcp_state_again(monkeypatch: pytest.MonkeyPatch) 
     monkeypatch.setattr(gi, "needs_update", lambda t: False)
     have: Dict[str, List[str]] = {}
     target = _fake_target(have)
+    mcp_servers.record(target.key, "esc", ARGV)
     (row,) = tui.default_rows([_tool()], mcp_targets=[target])
     st = tui._State(rows=[row], targets=[], active=set(), title="", mcp_targets=[target])
     have["esc"] = ARGV
@@ -499,6 +503,7 @@ def test_window_builds_the_mcp_cell_and_apply_leaves_an_uninstalled_row_alone(
     from cli_tools_kit import state
     have: Dict[str, List[str]] = {"esc": ARGV}
     monkeypatch.setattr(state, "MCP_TARGETS", [_fake_target(have)])
+    mcp_servers.record("fake", "esc", ARGV)
     script = tmp_path / "esc" / "main.py"
     script.parent.mkdir()
     script.write_text("", encoding="utf-8")
@@ -564,6 +569,57 @@ def test_opencode_own_copy_is_stale_once_the_tool_changes(skill_dirs, tmp_path: 
     assert target.install(tool)[0] and not target.stale(tool)
     assert target.uninstall(tool)[0]
     assert tui._opencode_marks() == {}
+
+
+def _folder_tool(tmp_path: Path, name: str, skill: str = "s"):
+    folder = tmp_path / name
+    folder.mkdir()
+    (folder / "main.py").write_text(f"print({name!r})\n")
+    return _tool(name=name, skill=skill)._replace(script_path=str(folder / "main.py"))
+
+
+def test_a_second_tool_with_the_same_skill_name_does_not_own_the_first_copy(
+        skill_dirs, tmp_path: Path) -> None:
+    claude, own = skill_dirs
+    first, second = _folder_tool(tmp_path, "one"), _folder_tool(tmp_path, "two")
+    target = tui.opencode_target()
+    assert target.install(first)[0]
+    copy = own / "s" / "SKILL.md"
+    assert copy.is_file()
+    ok, out = target.install(second)
+    assert not ok and "not installed by this installer" in out
+    ok, out = target.uninstall(second)
+    assert not ok and copy.is_file()
+    assert target.uninstall(first)[0] and not copy.exists()
+
+
+def test_the_marks_live_in_the_config_directory_and_an_older_cache_file_moves(
+        skill_dirs, tmp_path: Path, monkeypatch) -> None:
+    claude, own = skill_dirs
+    tool = _folder_tool(tmp_path, "one")
+    marks = Path(tui._opencode_marks_file())
+    legacy = Path(tui._opencode_legacy_marks_file())
+    assert marks.parent != legacy.parent
+    legacy.parent.mkdir(parents=True)
+    # What an older version wrote: the skill name alone, the tool's signature as value.
+    legacy.write_text(json.dumps({"s": tui._tool_signature(tool)}))
+    (own / "s").mkdir(parents=True)
+    (own / "s" / "SKILL.md").write_text("---\nname: s\n---\nold\n")
+    assert tui.opencode_target().uninstall(tool)[0]       # the signature proves it is this tool's
+    assert not legacy.exists() and marks.is_file()
+    assert tui._opencode_marks() == {}
+
+
+def test_an_older_mark_of_another_tool_is_not_taken_over(skill_dirs, tmp_path: Path) -> None:
+    claude, own = skill_dirs
+    tool = _folder_tool(tmp_path, "two")
+    legacy = Path(tui._opencode_legacy_marks_file())
+    legacy.parent.mkdir(parents=True)
+    legacy.write_text(json.dumps({"s": "signature-of-some-other-tool"}))
+    (own / "s").mkdir(parents=True)
+    (own / "s" / "SKILL.md").write_text("---\nname: s\n---\nmine\n")
+    ok, out = tui.opencode_target().install(tool)
+    assert not ok and (own / "s" / "SKILL.md").read_text().endswith("mine\n")
 
 
 # --- what the opencode skill target may delete -------------------------------------
@@ -646,10 +702,15 @@ def test_the_kit_replaces_and_removes_what_it_registered_itself() -> None:
     assert not mcp_servers.is_ours("fake", "esc", old, ARGV)      # forgotten after removal
 
 
-def test_the_command_the_tool_advertises_counts_as_the_kits_even_without_a_record() -> None:
+def test_the_same_command_without_a_record_is_not_adopted() -> None:
+    """An older kit may have registered it, but the command alone proves nothing."""
     have = {"esc": list(ARGV)}
-    assert mcp_servers.apply("esc", ARGV, False, [_servers(have)], log=lambda *_: None)[
-        "removed"] == 1
+    target = _servers(have)
+    assert mcp_servers.apply("esc", ARGV, True, [target], log=lambda *_: None)["installed"] == 0
+    assert not mcp_servers.is_ours("fake", "esc", ARGV, ARGV)      # no record was made
+    assert mcp_servers.apply("esc", ARGV, False, [target], log=lambda *_: None)[
+        "removed"] == 0
+    assert have == {"esc": ARGV}
 
 
 def test_the_text_screen_leaves_a_foreign_server_alone(monkeypatch) -> None:
@@ -668,6 +729,8 @@ def test_uninstall_all_touches_only_tools_that_are_installed(monkeypatch, capsys
     mine, theirs = _tool("one", mcp="one"), _tool("two", mcp="two")
     have = {"one": list(ARGV), "two": list(ARGV)}          # the same command, both registered
     target = _servers(have)
+    mcp_servers.record("fake", "one", ARGV)
+    mcp_servers.record("fake", "two", ARGV)
     monkeypatch.setattr(mcp_servers, "present", lambda targets_=None: [target])
     monkeypatch.setattr(install, "is_installed", lambda t: t.name == "one")
     monkeypatch.setattr(install, "remove_tool", lambda t: (True, ""))

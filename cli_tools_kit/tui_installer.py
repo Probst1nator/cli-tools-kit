@@ -52,7 +52,7 @@ import sys
 import threading
 from collections import Counter
 from dataclasses import dataclass, field
-from typing import Callable, Dict, List, NamedTuple, Optional, Set, Tuple
+from typing import Callable, Dict, List, NamedTuple, Optional, Sequence, Set, Tuple
 
 from . import gui_installer as gi
 from . import host, mcp_servers, skills, state, upgrade
@@ -121,30 +121,49 @@ def _opencode_shared_dirs(tool: ToolEntry) -> List[str]:
 
 
 # opencode's own copy has no tool-side freshness check, so the tool's
-# signature at copy time is kept here, per skill name.
+# signature at copy time is kept here. The key is the tool's script and the skill
+# name, so a second tool that advertises the same skill name does not own the copy
+# of the first. The file lives in the config directory, which a cache clean keeps.
 OPENCODE_MARKS_NAME = "opencode-skills.json"
 
 
 def _opencode_marks_file() -> str:
+    return os.path.join(state.IDENTITY.config_path, OPENCODE_MARKS_NAME)
+
+
+def _opencode_legacy_marks_file() -> str:
+    """Where older versions kept the marks, in the cache directory."""
     return os.path.join(state.IDENTITY.cache_path, OPENCODE_MARKS_NAME)
 
 
-def _opencode_marks() -> Dict[str, str]:
+def _read_marks(path: str) -> Dict[str, str]:
     try:
-        with open(_opencode_marks_file(), encoding="utf-8") as fh:
+        with open(path, encoding="utf-8") as fh:
             data = json.load(fh)
     except (OSError, ValueError):
         return {}
-    return data if isinstance(data, dict) else {}
+    return {k: v for k, v in data.items() if isinstance(v, str)} if isinstance(data, dict) else {}
 
 
-def _opencode_mark(skill_name: str, signature: Optional[str]) -> None:
-    """Store the signature for a copy, or forget it (None)."""
-    marks = _opencode_marks()
-    if signature is None:
-        marks.pop(skill_name, None)
-    else:
-        marks[skill_name] = signature
+def _mark_key(tool: ToolEntry) -> str:
+    return f"{os.path.realpath(tool.script_path)}\t{tool.skill_name}"
+
+
+def _opencode_marks() -> Dict[str, str]:
+    """The marks, moving an older cache-directory file here the first time."""
+    path = _opencode_marks_file()
+    if not os.path.exists(path):
+        legacy = _opencode_legacy_marks_file()
+        if os.path.isfile(legacy):
+            try:
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                os.replace(legacy, path)
+            except OSError:
+                return _read_marks(legacy)
+    return _read_marks(path)
+
+
+def _write_marks(marks: Dict[str, str]) -> None:
     path = _opencode_marks_file()
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -153,6 +172,36 @@ def _opencode_mark(skill_name: str, signature: Optional[str]) -> None:
         os.replace(path + ".tmp", path)
     except OSError:
         pass   # without a mark the copy counts as stale and is written again
+
+
+def _opencode_mark(tool: ToolEntry, signature: Optional[str]) -> None:
+    """Store the signature for this tool's copy, or forget it (None)."""
+    marks = _opencode_marks()
+    marks.pop(tool.skill_name, None)   # an older mark by skill name alone
+    if signature is None:
+        marks.pop(_mark_key(tool), None)
+    else:
+        marks[_mark_key(tool)] = signature
+    _write_marks(marks)
+
+
+def _opencode_owned(tool: ToolEntry) -> bool:
+    """Did this installer copy the skill of *this* tool?
+
+    An older version kept the mark under the skill name alone. That entry is the
+    signature of the tool that made the copy, so only a tool with that same
+    signature takes it over; any other tool of that skill name does not.
+    """
+    marks = _opencode_marks()
+    if _mark_key(tool) in marks:
+        return True
+    legacy = marks.get(tool.skill_name)
+    if legacy and legacy == _tool_signature(tool):
+        marks[_mark_key(tool)] = legacy
+        marks.pop(tool.skill_name, None)
+        _write_marks(marks)
+        return True
+    return False
 
 
 def _tool_signature(tool: ToolEntry) -> str:
@@ -188,7 +237,7 @@ def _opencode_install(tool: ToolEntry) -> Tuple[bool, str]:
     if shared and not os.path.lexists(own):
         return True, f"opencode reads {shared[0]}"
     # A skill of that name the kit did not copy (one the user wrote) is not replaced.
-    if os.path.lexists(own) and tool.skill_name not in _opencode_marks():
+    if os.path.lexists(own) and not _opencode_owned(tool):
         return False, f"{own} exists and was not installed by this installer; left as it is"
     # Copy what --install-skill writes to ~/.claude/skills. A copy that was not
     # there before is removed again, so the Claude Code target stays as it was.
@@ -208,7 +257,7 @@ def _opencode_install(tool: ToolEntry) -> Tuple[bool, str]:
     finally:
         if not had_claude:
             gi.uninstall_skill_for_tool(tool)
-    _opencode_mark(tool.skill_name, _tool_signature(tool))
+    _opencode_mark(tool, _tool_signature(tool))
     return True, f"copied the skill to {own}"
 
 
@@ -218,7 +267,7 @@ def _opencode_uninstall(tool: ToolEntry) -> Tuple[bool, str]:
         shared_dirs = _opencode_shared_dirs(tool)
     except ValueError as exc:
         return False, str(exc)
-    if os.path.lexists(own) and tool.skill_name not in _opencode_marks():
+    if os.path.lexists(own) and not _opencode_owned(tool):
         return False, f"{own} was not installed by this installer; left as it is"
     if os.path.islink(own):
         os.unlink(own)
@@ -228,7 +277,7 @@ def _opencode_uninstall(tool: ToolEntry) -> Tuple[bool, str]:
         done = f"removed {own}"
     else:
         done = f"{own} is not there"
-    _opencode_mark(tool.skill_name, None)
+    _opencode_mark(tool, None)
     for shared in shared_dirs:
         if os.path.isfile(os.path.join(shared, "SKILL.md")):
             return False, f"{done}, but opencode still loads the skill from {shared}"
@@ -252,7 +301,7 @@ def _opencode_stale(tool: ToolEntry) -> bool:
     claude = skills.read_installed_skill(tool.skill_name, gi.CLAUDE_SKILLS_DIR)
     if claude is not None:
         return own != claude or tool.skill_status == "stale"
-    return _opencode_marks().get(tool.skill_name) != _tool_signature(tool)
+    return _opencode_marks().get(_mark_key(tool)) != _tool_signature(tool)
 
 
 def opencode_target() -> SkillTarget:
@@ -443,7 +492,7 @@ def execute(steps: List[Step], log: Callable[[str], None]) -> Dict[str, object]:
                  and not os.path.lexists(os.path.join(gi.CLAUDE_SKILLS_DIR, tool.skill_name)))
         if step.kind == "install":
             log(f"Installing {tool.name}")
-            ok, out = gi.install_tool(tool)
+            ok, out = gi.install_row(tool)
         elif step.kind == "update":
             log(f"Updating {tool.name}")
             old_alias = gi._find_alias_for_script(tool.script_path)
@@ -453,7 +502,7 @@ def execute(steps: List[Step], log: Callable[[str], None]) -> Dict[str, object]:
                     del aliases[old_alias]
                     gi._save_aliases(aliases)
                 log(f"  alias {old_alias} -> {tool.alias}")
-            ok, out = gi.install_tool(tool)
+            ok, out = gi.install_row(tool)
         elif step.kind == "remove":
             log(f"Removing {tool.name}")
             if gi.is_autostart_enabled(tool):
@@ -515,6 +564,10 @@ def summary(result: Dict[str, object]) -> str:
 
 def _matches(tool: ToolEntry, name: str) -> bool:
     name = name.strip().lower()
+    if tool.source_repo:
+        # A listed repo is picked by its exact name, and only when no row of an
+        # installed tool answers to that name (see apply_headless).
+        return name == tool.source_repo.lower()
     names = {tool.alias.lower(), tool.name.lower(), tool.skill_name.lower(),
              tool.desktop_file.lower().removesuffix(".desktop")}
     # The directory name stands for every row of a tool, but plugin rows
@@ -541,7 +594,9 @@ def apply_headless(tools: List[ToolEntry], names: str, target_keys: str = "claud
     else:
         chosen = []
         for name in wanted:
-            hits = [t for t in tools if _matches(t, name)]
+            hits = [t for t in tools if not t.source_repo and _matches(t, name)]
+            if not hits:
+                hits = [t for t in tools if t.source_repo and _matches(t, name)]
             if not hits:
                 known = ", ".join(sorted({t.alias or t.name for t in tools}))
                 print(f"Unknown tool '{name}'. Known: {known}", file=sys.stderr)
@@ -567,6 +622,8 @@ def apply_headless(tools: List[ToolEntry], names: str, target_keys: str = "claud
         print("Nothing to do: already installed.")
         return 0
     result = execute(steps, print)
+    if result.get("remove"):
+        gi.prune_repos(tools)
     print(f"Done: {summary(result)}.")
     hint = result.get("hint")
     if hint:
@@ -611,9 +668,12 @@ class _State:
                                                                row.tool.mcp_command))
 
 
-def _worker(steps: List[Step], events: "queue.Queue") -> None:
+def _worker(steps: List[Step], events: "queue.Queue",
+            tools: Optional[Sequence[ToolEntry]] = None) -> None:
     try:
         result = execute(steps, lambda msg: events.put(("log", msg)))
+        if tools is not None and result.get("remove"):
+            gi.prune_repos(tools)
     except Exception as exc:  # the screen must come back whatever a tool did
         events.put(("log", f"  FAILED: {exc}"))
         result = {"errors": 1, "hint": None}
@@ -811,7 +871,8 @@ def _loop(scr, st: _State) -> None:
                 continue
             st.result = None
             st.busy = True
-            threading.Thread(target=_worker, args=(steps, st.events), daemon=True).start()
+            threading.Thread(target=_worker,
+                             args=(steps, st.events, [r.tool for r in st.rows]), daemon=True).start()
 
 
 def run_tui(tools: List[ToolEntry], *, targets: Optional[List[SkillTarget]] = None,

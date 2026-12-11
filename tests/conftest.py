@@ -206,6 +206,8 @@ def no_real_harnesses(tmp_path_factory: pytest.TempPathFactory,
                         lambda identity: xdg / sources.INSTALLED_REPOS_NAME)
     monkeypatch.setattr(tui_installer, "_opencode_marks_file",
                         lambda: str(xdg / tui_installer.OPENCODE_MARKS_NAME))
+    monkeypatch.setattr(tui_installer, "_opencode_legacy_marks_file",
+                        lambda: str(xdg / "cache" / tui_installer.OPENCODE_MARKS_NAME))
 
     def no_claude(args):
         raise mcp_servers.McpError("tests do not run claude")

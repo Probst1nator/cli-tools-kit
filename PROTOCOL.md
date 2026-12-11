@@ -407,9 +407,12 @@ box the user ticks does. The parent keeps a record of the command it registered
 (`mcp-registered.json` in the installer's config directory). A name registered
 with another command that the parent registered earlier, such as an old checkout
 path, is replaced on the next Apply. A server of that name the parent did not
-register, and whose command is not the one the tool advertises, belongs to the
-user: it is left as it is, does not tick the box, and `--uninstall-all` leaves
-it too. Unticking removes the parent's server from every harness on the host.
+register belongs to the user, even when its command is the one the tool
+advertises: it is left as it is, does not tick the box, and `--uninstall-all`
+leaves it too. A server registered by an older version of the parent has no
+record, so it counts as one the parent did not register. To hand it over, remove
+it by hand (`claude mcp remove NAME -s user`, or the entry under `mcp` in the
+opencode config) and tick the box. Unticking removes the parent's server from every harness on the host.
 `--uninstall-all` only touches tools that are installed. A box that starts unticked and stays so changes
 nothing, also when a harness config could not be read. On the text screen the
 MCP target line chooses only where a newly ticked server is added.

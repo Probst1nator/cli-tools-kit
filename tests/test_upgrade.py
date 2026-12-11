@@ -28,6 +28,7 @@ def remote(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, engine_state):
     """A bare remote, a clone of it, and a way to push a new commit to it."""
     # The kit forbids local transports for fetching; these repos are local.
     monkeypatch.setattr(upgrade, "GIT_SAFE", ())
+    monkeypatch.setattr(upgrade, "config_refusal", lambda path: None)   # local remotes
     monkeypatch.setattr(upgrade, "_cache_path", lambda: tmp_path / "cache.json")
     monkeypatch.setattr(upgrade, "kit_blocker", lambda: "not under test")
     state.ENTRY_SCRIPT = str(tmp_path / "elsewhere" / "installer.py")

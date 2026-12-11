@@ -149,7 +149,7 @@ class _Git:
         self.real = subprocess.run     # a tool's own --advertise still runs for real
 
     def __call__(self, cmd, **kwargs):
-        if cmd[0] != "git":
+        if cmd[0] != "git" or "--file" in cmd:   # reading a config is not a git action
             return self.real(cmd, **kwargs)
         self.calls.append(cmd)
         if "clone" in cmd:
