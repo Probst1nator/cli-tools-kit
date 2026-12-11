@@ -9,6 +9,7 @@ wrapper with no trusted repo left scans nothing.
 
 from __future__ import annotations
 
+import dataclasses
 import os
 import shutil
 import subprocess
@@ -200,6 +201,16 @@ def test_a_planted_directory_with_another_remote_is_refused(listed) -> None:
     ok, out = state.REPOS.fetch("alpha")
     assert not ok and "alpha" in out and "refused" in out
     assert "alpha" not in state.REPOS.trusted
+
+
+def test_a_pin_to_a_missing_path_does_not_skip_the_check(listed, tmp_path) -> None:
+    _existing(listed, "alpha", "https://evil.example/alpha.git")
+    repos = state.REPOS
+    repos.available["alpha"] = dataclasses.replace(
+        repos.available["alpha"], path=str(tmp_path / "nowhere"))
+    ok, out = repos.fetch("alpha")
+    assert not ok and "refused" in out
+    assert "alpha" not in repos.trusted
 
 
 def test_a_planted_directory_without_git_is_refused(listed) -> None:

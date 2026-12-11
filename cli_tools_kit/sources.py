@@ -1118,8 +1118,14 @@ class _Repos:
         if source is None:
             return False, f"{name}: not in the listing"
         lines: List[str] = []
-        existing = Path(source.path) if source.path else _target_for(name, self.root)
-        if existing is not None and existing.is_dir() and name not in self.trusted:
+        # Check the directory the resolver will use: the pinned path if it exists,
+        # else <root>/<name>. A pin to a missing path must not skip the check.
+        candidates = [Path(source.path)] if source.path else []
+        target = _target_for(name, self.root)
+        if target is not None:
+            candidates.append(target)
+        existing = next((c for c in candidates if c.is_dir()), None)
+        if existing is not None and name not in self.trusted:
             why = self._check_existing(source, existing)
             if why:
                 return False, f"{name}: refused ({why})"
