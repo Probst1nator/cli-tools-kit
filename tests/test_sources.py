@@ -271,38 +271,54 @@ def test_no_clone_into_a_root_that_cannot_be_written(tmp_path: Path, monkeypatch
         root.chmod(0o700)
 
 
-# --- recursion --------------------------------------------------------------
+# --- what a cloned repo may not do -----------------------------------------------
 
-def test_a_nested_installer_toml_contributes_its_sources(tmp_path: Path) -> None:
+def test_a_nested_installer_toml_is_ignored(tmp_path: Path, monkeypatch) -> None:
+    """A repo's own installer.toml names no more repos: not by url, not by path."""
     inner = _repo(tmp_path / "inner")
-    deep = _repo(tmp_path / "deep")
     outer = _repo(tmp_path / "outer")
     _write(outer / "installer.toml", f"""
 [[source]]
 name = "inner"
 path = {_lit(inner)}
-""")
-    _write(inner / "installer.toml", f"""
+
 [[source]]
-name = "deep"
-path = {_lit(deep)}
+name = "elsewhere"
+url = "https://example.invalid/not-in-the-org.git"
 """)
     config = _write(tmp_path / "installer.toml", f"""
 [[source]]
 name = "outer"
 path = {_lit(outer)}
 """)
-    # outer -> inner is one level; inner -> deep is one level too far.
-    assert resolve_sources(load_sources(config), tmp_path / "root") == [outer, inner]
+    calls: list = []
+    monkeypatch.setattr(sources.subprocess, "run", _fake_git(calls))
+    assert resolve_sources(load_sources(config), tmp_path / "root") == [outer]
+    assert calls == []
 
 
-def test_recursion_does_not_loop_back(tmp_path: Path) -> None:
-    a = _repo(tmp_path / "a")
-    b = _repo(tmp_path / "b")
-    _write(a / "installer.toml", f'[[source]]\nname = "b"\npath = {_lit(b)}\n')
-    _write(b / "installer.toml", f'[[source]]\nname = "a"\npath = {_lit(a)}\n')
-    config = _write(tmp_path / "installer.toml", f'[[source]]\nname = "a"\npath = {_lit(a)}\n')
-    assert resolve_sources(load_sources(config), tmp_path / "root") == [a, b]
+@pytest.mark.parametrize("name", ["../escape", "a/../../escape", "/abs/escape", "..",
+                                  ".", "a//b", "a\\b", ""])
+def test_a_name_that_leaves_the_root_is_refused(tmp_path: Path, monkeypatch,
+                                                name: str) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    calls: list = []
+    monkeypatch.setattr(sources.subprocess, "run", _fake_git(calls))
+    lines: list = []
+    assert resolve_sources([Source(name=name, url="https://example.invalid/x.git")],
+                           root, log=lines.append) == []
+    assert calls == []
+    assert not (tmp_path / "escape").exists()
+    assert any("not a name inside" in line for line in lines)
+
+
+def test_a_nested_name_inside_the_root_is_still_cloned(tmp_path: Path, monkeypatch) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    monkeypatch.setattr(sources.subprocess, "run", _fake_git([]))
+    assert resolve_sources([Source(name="org/lab", url="https://example.invalid/l.git")],
+                           root, log=lambda *_: None) == [root / "org" / "lab"]
 
 
 def test_the_same_path_is_listed_once(tmp_path: Path) -> None:

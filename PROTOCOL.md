@@ -553,8 +553,8 @@ terminal — never asks. It takes the suggestion and prints one line:
 root: /home/me/tools (pass --root to change)
 ```
 
-A resolved repo may hold an `installer.toml` of its own. Its `[[source]]` tables
-are read and resolved the same way, one nested level deep and no further, with
-paths relative to that file and clones under the same root. A path that has
-already been resolved is not visited again, so a file pointing back at its
-parent cannot loop, and the result lists each path once.
+An `installer.toml` inside a resolved repo is ignored. Only the installer's own
+file says which repos are cloned and from where; a file in a cloned repo is that
+repo's content. A source `name` that is absolute or has a `..` segment is
+refused, so a clone never lands outside the root. The result lists each path
+once.

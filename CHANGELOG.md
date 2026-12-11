@@ -7,6 +7,15 @@ Stability for what counts as the public surface.
 
 ## [Unreleased]
 
+### Security
+- An `installer.toml` inside a cloned repo is no longer read. It could name any
+  https URL on any host and skip the org's topic, include and exclude checks,
+  and a `name` like `../../x` put the clone outside the root. Only the
+  installer's own file counts now, and a source name that is absolute or has a
+  `..` segment is refused.
+- git runs with `core.fsmonitor=false` next to the hook and transport limits, so
+  a `.git/config` written by another machine cannot run a command on a pull.
+
 ## [1.7.2] - 2026-11-08
 
 ### Fixed

@@ -530,11 +530,10 @@ hook, which `--check` skips, so the login check stays network-free.
 An `org` entry is the only thing in this module that reaches anything but git,
 it is opt-in per entry, and nothing is fetched when no such entry exists.
 
-A repo that is itself an installer tree can carry its own `installer.toml`. Its
-`[[source]]` entries are resolved too, one nested level deep and no further, with
-paths relative to that file and clones under the same root. A path that is
-already resolved is not visited twice, so a file pointing back at its parent
-cannot loop, and duplicates are dropped.
+An `installer.toml` inside a cloned repo is ignored: only the installer's own
+file says which repos are cloned and from where. A source `name` that is
+absolute or has a `..` segment is refused, so a clone never lands outside the
+root. Duplicates are dropped.
 
 The consumer:
 

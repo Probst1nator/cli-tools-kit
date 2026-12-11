@@ -35,10 +35,11 @@ from the tracked file, then an existing ``<root>/<name>``, then a clone of
 full rather than shallow, and a clone that fails prints one line and drops that
 source, so the other repos' tools still install.
 
-A resolved repo may carry its own ``installer.toml``. Its ``[[source]]`` entries
-are resolved too, one nested level deep and no further. Paths in a nested file
-are relative to that file, clones still go under the same root, a path already
-resolved is not visited twice, and duplicates are dropped.
+A resolved repo may carry its own ``installer.toml``; it is ignored. Only the
+installer's own file, written by whoever ships the installer, says which repos
+are cloned and from where. A file inside a cloned repo is that repo's content.
+Every clone target must stay inside the root: a name that is absolute or has a
+``..`` segment is refused.
 
 An entry may name a GitHub organisation instead of one repo. The installer
 lists the org's repos, keeps the ones carrying a topic, and turns each into an
@@ -85,9 +86,6 @@ from typing import Callable, List, Optional, Sequence, Tuple
 __all__ = ["Source", "OrgSource", "load_sources", "expand_org_sources",
            "resolve_sources", "run_installer", "local_root", "save_local_root",
            "default_root"]
-
-# How far below the top-level installer.toml a nested one is still read.
-MAX_NESTING = 1
 
 # Neutralise the ext:: and file:// transports, any hook and the fsmonitor
 # command a repo-local .git/config can set, so fetching or pulling a repo
@@ -599,6 +597,24 @@ def _clone_reason(output: str) -> str:
     return _git_reason(output, "git clone failed")
 
 
+def _target_for(name: str, root: Path) -> Optional[Path]:
+    """``<root>/<name>``, or None when the name would leave the root.
+
+    A name may hold ``/`` to nest (``org/tools``). An empty, ``.`` or ``..``
+    segment, an absolute name, a backslash or a NUL is refused.
+    """
+    parts = str(name).split("/")
+    if (not name or "\\" in name or "\x00" in name or os.path.isabs(name)
+            or any(part in ("", ".", "..") for part in parts)):
+        return None
+    target = root.joinpath(*parts)
+    try:
+        target.resolve().relative_to(root.resolve())
+    except ValueError:
+        return None
+    return target
+
+
 def _pullable(source: Source, root: Path) -> Optional[Path]:
     """The clone of ``source`` that a refresh or an upgrade may pull, or None.
 
@@ -607,8 +623,8 @@ def _pullable(source: Source, root: Path) -> Optional[Path]:
     """
     if not source.url or (source.path and Path(source.path).is_dir()):
         return None
-    target = root.joinpath(*source.name.split("/"))
-    return target if (target / ".git").is_dir() else None
+    target = _target_for(source.name, root)
+    return target if target is not None and (target / ".git").is_dir() else None
 
 
 def _resolve_one(source: Source, root: Path, refresh: bool, log: Callable,
@@ -617,7 +633,10 @@ def _resolve_one(source: Source, root: Path, refresh: bool, log: Callable,
     if source.path and Path(source.path).is_dir():
         return Path(source.path).resolve()
 
-    target = root.joinpath(*source.name.split("/"))
+    target = _target_for(source.name, root)
+    if target is None:
+        log(f"{source.name}: not a name inside {root}, skipped")
+        return None
     if target.is_dir():
         if refresh and clone and _pullable(source, root):
             ok, out = _git("-C", str(target), "pull", "--ff-only")
@@ -654,8 +673,7 @@ def _resolve_one(source: Source, root: Path, refresh: bool, log: Callable,
 
 
 def _resolve_level(sources: Sequence[Source], root: Path, refresh: bool, log: Callable,
-                   clone: bool, config_name: str, depth: int,
-                   found: List[Path], seen: set,
+                   clone: bool, found: List[Path], seen: set,
                    pullable: Optional[List[Tuple[str, str]]] = None) -> None:
     for source in sources:
         if not isinstance(source, Source):
@@ -669,12 +687,8 @@ def _resolve_level(sources: Sequence[Source], root: Path, refresh: bool, log: Ca
         found.append(path)
         if pullable is not None and _pullable(source, root):
             pullable.append((source.name, str(path)))
-        if depth >= MAX_NESTING:
-            continue
-        nested = path / config_name
-        if nested.is_file():
-            _resolve_level(load_sources(nested, log=log), root, refresh, log, clone,
-                           config_name, depth + 1, found, seen, pullable)
+        # An installer.toml inside the repo is the repo's content, not
+        # configuration: it is never read, so a repo cannot name more repos.
 
 
 def resolve_sources(sources: Sequence[Source], root, refresh: bool = False,
@@ -687,10 +701,8 @@ def resolve_sources(sources: Sequence[Source], root, refresh: bool = False,
     --ff-only``; a checkout given by ``path`` is never pulled. A source that
     cannot be resolved prints one line and is left out.
 
-    A resolved repo that holds its own ``installer.toml`` contributes its
-    sources too, one nested level deep. Clones from a nested file go under the
-    same root. A path that is already in the result is not visited again, so a
-    file that points back at its parent cannot loop.
+    An ``installer.toml`` inside a resolved repo is ignored. A path that is
+    already in the result is listed once.
 
     ``clone=False`` resolves from the filesystem alone and never reaches the
     network, which is what the login check needs.
@@ -700,8 +712,7 @@ def resolve_sources(sources: Sequence[Source], root, refresh: bool = False,
     """
     root = Path(os.path.expanduser(str(root))).absolute()
     found: List[Path] = []
-    _resolve_level(sources, root, refresh, log, clone, "installer.toml", 0, found, set(),
-                   pullable)
+    _resolve_level(sources, root, refresh, log, clone, found, set(), pullable)
     return found
 
 
