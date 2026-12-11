@@ -217,19 +217,25 @@ def install_available(tool: discovery.ToolEntry, skip_deps: bool = False) -> tup
     repos = state.REPOS
     if repos is None:
         return False, f"{tool.name}: no source to fetch it from"
+    listed = repos.available.get(tool.source_repo)
     ok, found = repos.fetch(tool.source_repo)
     if not ok:
         return False, found
     tools = discovery.probe_tree(found)
     if not tools:
+        repos.forget(tool.source_repo, listed)
         return False, f"{tool.name}: {found} holds no tool to install"
-    outputs, all_ok = [f"{tool.name}: using {found}"], True
+    outputs, all_ok, any_ok = [f"{tool.name}: using {found}"], True, False
     for real in tools:
         done, out = install_tool(real, skip_deps)
         all_ok = all_ok and done
+        any_ok = any_ok or done
         outputs.append(f"{real.name}: {'installed' if done else 'FAILED'}")
         if out:
             outputs.append(out)
+    if not any_ok:
+        # Nothing was installed, so the pick does not make the repo trusted.
+        repos.forget(tool.source_repo, listed)
     if all_ok:
         outputs.append("Restart the installer to see the tools of this repo.")
     return all_ok, "\n".join(outputs)

@@ -1052,6 +1052,14 @@ class _Repos:
     def refresh_trust(self) -> None:
         self.trusted = installed_repos(self.root, self.identity) | _read_record(self.identity)
 
+    def forget(self, name: str, source: Optional[Source] = None) -> None:
+        """Undo a pick that installed nothing: drop the record and offer the row again."""
+        marks = {name, self.dirs.pop(name, name)}
+        _write_record(self.identity, _read_record(self.identity) - marks, lambda *_: None)
+        self.refresh_trust()
+        if source is not None and name not in self.trusted:
+            self.available[name] = source
+
     def installed(self, name: str) -> bool:
         return name in self.trusted
 

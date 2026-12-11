@@ -213,6 +213,18 @@ def test_a_pin_to_a_missing_path_does_not_skip_the_check(listed, tmp_path) -> No
     assert "alpha" not in repos.trusted
 
 
+def test_a_pick_that_installs_nothing_is_not_remembered(listed, monkeypatch) -> None:
+    from cli_tools_kit import install
+    repos = state.REPOS
+    row = next(r for r in repos.available_tools() if r.source_repo == "alpha")
+    monkeypatch.setattr(discovery, "probe_tree", lambda path: [])
+    ok, _ = install.install_available(row)
+    assert not ok
+    assert "alpha" not in repos.trusted
+    assert "alpha" not in sources._read_record(IDENTITY)
+    assert "alpha" in repos.available
+
+
 def test_a_planted_directory_without_git_is_refused(listed) -> None:
     (listed.root / "alpha").mkdir()
     (listed.root / "alpha" / "main.py").write_text("x")
