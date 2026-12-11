@@ -1048,6 +1048,7 @@ class _Repos:
         self.available: dict = {}       # repo name -> its listed Source
         self.roots: List[str] = []      # the engine's discovery roots, filled in place
         self.dirs: dict = {}            # source name -> directory name under the root
+        self.fetched: dict = {}         # repo name -> its directory, picked this session
 
     def refresh_trust(self) -> None:
         self.trusted = installed_repos(self.root, self.identity) | _read_record(self.identity)
@@ -1055,6 +1056,7 @@ class _Repos:
     def forget(self, name: str, source: Optional[Source] = None) -> None:
         """Undo a pick that installed nothing: drop the record and offer the row again."""
         marks = {name, self.dirs.pop(name, name)}
+        self.fetched.pop(name, None)
         _write_record(self.identity, _read_record(self.identity) - marks, lambda *_: None)
         self.refresh_trust()
         if source is not None and name not in self.trusted:
@@ -1122,6 +1124,8 @@ class _Repos:
         A directory that is already there is used only when it is the listed repo's
         own checkout (see :meth:`_check_existing`).
         """
+        if name in self.fetched:        # picked earlier in this session
+            return True, self.fetched[name]
         source = self.available.get(name)
         if source is None:
             return False, f"{name}: not in the listing"
@@ -1150,6 +1154,7 @@ class _Repos:
         self.available.pop(name, None)
         if str(resolved[0]) not in self.roots:
             self.roots.append(str(resolved[0]))
+        self.fetched[name] = str(resolved[0])
         return True, str(resolved[0])
 
 

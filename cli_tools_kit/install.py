@@ -218,6 +218,8 @@ def install_available(tool: discovery.ToolEntry, skip_deps: bool = False) -> tup
     if repos is None:
         return False, f"{tool.name}: no source to fetch it from"
     listed = repos.available.get(tool.source_repo)
+    # A second install of the same row (Update all, a retry) reuses this
+    # session's pick instead of failing with "not in the listing".
     ok, found = repos.fetch(tool.source_repo)
     if not ok:
         return False, found

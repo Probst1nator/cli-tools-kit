@@ -225,6 +225,22 @@ def test_a_pick_that_installs_nothing_is_not_remembered(listed, monkeypatch) -> 
     assert "alpha" in repos.available
 
 
+def test_a_second_install_of_a_picked_row_reuses_the_pick(listed, monkeypatch) -> None:
+    from cli_tools_kit import install
+    repos = state.REPOS
+    row = next(r for r in repos.available_tools() if r.source_repo == "alpha")
+    real = SimpleNamespace(name="alpha-tool")
+    monkeypatch.setattr(discovery, "probe_tree", lambda path: [real])
+    monkeypatch.setattr(install, "install_tool",
+                        lambda t, skip_deps=False: install.install_available(t, skip_deps)
+                        if getattr(t, "source_repo", "") else (True, ""))
+    assert install.install_available(row)[0]
+    clones = len([c for c in listed.git.calls if "clone" in c])
+    ok, out = install.install_available(row)
+    assert ok, out
+    assert len([c for c in listed.git.calls if "clone" in c]) == clones
+
+
 def test_a_planted_directory_without_git_is_refused(listed) -> None:
     (listed.root / "alpha").mkdir()
     (listed.root / "alpha" / "main.py").write_text("x")
