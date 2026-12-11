@@ -486,7 +486,11 @@ logged in, its token is used and the org's private repos are listed too; without
 it the public listing is used and nothing is required. When the listing fails the
 cached one is used however old it is, and with no cache at all the directories
 already under the root are used — both say so in one line. `--check` never
-fetches: it reads the cache, or the root.
+fetches: it reads the cache, or the root. It only looks at repos the user has
+installed from, that is repos that an installed shortcut or alias of this
+installer runs a script of, so it never runs `--advertise` or `--install-skill`
+of a clone nobody installed from, and without a cache it does not take every
+directory under the root.
 
 `installer.local.toml` next to it is optional and belongs to one machine, so keep
 it out of git. It sets the root and replaces a `path` for a source matched by

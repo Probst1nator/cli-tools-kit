@@ -39,10 +39,10 @@ def tool_shortcut_path(tool: discovery.ToolEntry) -> str:
     return os.path.join(state.APPS_DIR, tool.desktop_file)
 
 
-def _load_shims() -> dict:
+def _load_shims(identity=None) -> dict:
     """Windows equivalent of _load_aliases: the installed shims, read back as
     alias name -> command line, so the callers below need no Windows branch."""
-    shim_dir = state.IDENTITY.shim_path
+    shim_dir = (identity or state.IDENTITY).shim_path
     commands = {}
     try:
         names = os.listdir(shim_dir)
@@ -64,13 +64,18 @@ def _load_shims() -> dict:
     return commands
 
 
-def _load_aliases() -> dict:
-    """Load existing aliases from file. Returns dict of alias_name -> command."""
+def _load_aliases(identity=None) -> dict:
+    """Load existing aliases from file. Returns dict of alias_name -> command.
+
+    ``identity`` reads another installer's file than the one ``run()`` set up;
+    the default is the engine's own.
+    """
     if host.IS_WINDOWS:
-        return _load_shims()
+        return _load_shims(identity)
     aliases = {}
-    if os.path.exists(state.ALIASES_FILE):
-        with open(state.ALIASES_FILE, "r") as f:
+    aliases_file = identity.aliases_path if identity is not None else state.ALIASES_FILE
+    if os.path.exists(aliases_file):
+        with open(aliases_file, "r") as f:
             for line in f:
                 parsed = parse_alias_line(line)
                 if parsed:

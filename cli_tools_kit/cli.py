@@ -332,6 +332,10 @@ def cli_check() -> int:
         • a discovered tool that is not installed (installing it may pip)
         • an installed tool whose advertised skill is absent (new / renamed skill)
 
+    Which tools it looks at is the installer's choice of discovery roots:
+    with ``sources.run_installer`` only repos the user installed from, so no
+    tool of a repo nobody installed from is started here.
+
     Never raises out of a login hook — always returns 0; the human-actionable
     items go to the notification and ~/.local/log/tools-installer-check.log.
     """

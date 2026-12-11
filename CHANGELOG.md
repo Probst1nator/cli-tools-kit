@@ -16,6 +16,13 @@ Stability for what counts as the public surface.
   substring.
 
 ### Security
+- The login `--check` (`sources.run_installer`) only looks at repos the user
+  has installed from: a repo counts when an installed shortcut or alias of the
+  installer runs a script under it. It no longer runs `--advertise` and
+  `--install-skill` for a clone nobody installed from (after a pull or a
+  Syncthing sync, every changed tool was probed at login), and with no listing
+  cache it no longer takes every directory under the root as the org's repos.
+  A wrapper that sets `discovery_roots` itself is not covered.
 - MCP servers are replaced or removed only when the command in the harness is
   the one this kit registered (recorded in `mcp-registered.json` in the
   installer's config directory) or the one the tool advertises now. A server

@@ -70,6 +70,7 @@ or, for a wrapper that just wants the installer:
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import re
@@ -81,7 +82,7 @@ import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, List, Optional, Sequence, Tuple
+from typing import Callable, Collection, List, Optional, Sequence, Tuple
 
 __all__ = ["Source", "OrgSource", "load_sources", "expand_org_sources",
            "resolve_sources", "run_installer", "local_root", "save_local_root",
@@ -107,6 +108,15 @@ class Source:
     name: str
     url: Optional[str] = None
     path: Optional[str] = None
+    # Set on a source that came from an org listing, with the listing's own
+    # metadata. ``listed`` is what separates a repo the user has not installed
+    # from anything a config file named (see :func:`split_available`).
+    listed: bool = False
+    description: str = ""
+    topics: Tuple[str, ...] = ()
+
+    def _replace_path(self, path: Optional[str]) -> "Source":
+        return dataclasses.replace(self, path=path)
 
 
 # The default GitHub topic an org's repos are tagged with to be offered.
@@ -456,11 +466,14 @@ def _selected(entry: OrgSource, repos: Sequence[dict]) -> List[dict]:
     return chosen
 
 
-def _from_root(entry: OrgSource, root, log: Callable) -> List[Source]:
+def _from_root(entry: OrgSource, root, log: Callable,
+               trusted: Optional[Collection[str]] = None) -> List[Source]:
     """The last fallback: the org's checkouts that are already under the root.
 
     No listing and no cache, so what is on disk is all this run knows about.
-    A path-only source, because without a listing there is no clone URL.
+    A path-only source, because without a listing there is no clone URL. With
+    ``trusted``, only the directories it names: a directory under the root is
+    not the org's just because it is there.
     """
     base = Path(os.path.expanduser(str(root)))
     found = []
@@ -469,6 +482,8 @@ def _from_root(entry: OrgSource, root, log: Callable) -> List[Source]:
     except OSError:
         entries = []
     for item in entries:
+        if trusted is not None and item.name not in trusted:
+            continue
         if entry.include:
             if item.name not in entry.include:
                 continue
@@ -520,8 +535,8 @@ def _org_listing(entry: OrgSource, *, refresh: bool, clone: bool, cache_dir,
 
 
 def expand_org_sources(sources: Sequence, *, refresh: bool = False, cache_dir,
-                       root=None, clone: bool = True,
-                       log: Callable = print) -> List[Source]:
+                       root=None, clone: bool = True, log: Callable = print,
+                       trusted: Optional[Collection[str]] = None) -> List[Source]:
     """Replace every :class:`OrgSource` with the repos it stands for.
 
     Each kept repo becomes an ordinary ``Source(name=<repo>, url=<clone_url>)``,
@@ -537,7 +552,9 @@ def expand_org_sources(sources: Sequence, *, refresh: bool = False, cache_dir,
     does not exist yet when that file is read.
 
     ``clone=False`` is the network-free path the login check takes: it uses the
-    cache, then the directories already under ``root``, and never fetches.
+    cache, then the directories already under ``root``, and never fetches. With
+    ``trusted`` (the names of the repos the user has installed from), that
+    last fallback offers those directories and no others.
     """
     explicit = {source.name for source in sources if isinstance(source, Source)}
     expanded: List[Source] = []
@@ -550,20 +567,23 @@ def expand_org_sources(sources: Sequence, *, refresh: bool = False, cache_dir,
         listing = _org_listing(source, refresh=refresh, clone=clone,
                                cache_dir=cache_dir, log=log)
         if listing is None:
-            derived = _from_root(source, root, log) if root is not None else []
+            derived = (_from_root(source, root, log, trusted)
+                       if root is not None else [])
         else:
             repos, provenance = listing
             kept = _selected(source, repos)
             log(f"{source.org}: {len(kept)} repos tagged {source.topic} "
                 f"({provenance})")
-            derived = [Source(name=repo["name"], url=repo.get("clone_url"))
+            derived = [Source(name=repo["name"], url=repo.get("clone_url"), listed=True,
+                              description=str(repo.get("description") or ""),
+                              topics=tuple(t for t in repo.get("topics") or []
+                                           if isinstance(t, str)))
                        for repo in kept]
         # A local pin wins over the clone URL, so the checkout on this machine
         # is used and nothing is fetched. A pin whose directory is gone is left
         # in place: _resolve_one falls through to the URL, which is what the
         # override does for a tracked source too.
-        derived = [Source(name=candidate.name, url=candidate.url,
-                          path=source.pin_for(candidate.name) or candidate.path)
+        derived = [candidate._replace_path(source.pin_for(candidate.name) or candidate.path)
                    for candidate in derived]
         for candidate in derived:
             if candidate.name in explicit:
@@ -714,6 +734,48 @@ def resolve_sources(sources: Sequence[Source], root, refresh: bool = False,
     found: List[Path] = []
     _resolve_level(sources, root, refresh, log, clone, found, set(), pullable)
     return found
+
+
+# --- which repos the user has installed from -----------------------------------
+
+def installed_repos(root, identity=None) -> set:
+    """Names of the directories directly under ``root`` that an installed
+    shortcut or alias of this installer runs a script from.
+
+    Read from the host's shortcut and alias files, never by running a tool.
+    This is the installer's idea of "a repo the user has installed": a clone
+    nobody installed from is only a directory.
+    """
+    from . import sweep  # noqa: PLC0415 — keeps the import graph flat
+    base = Path(os.path.expanduser(str(root))).absolute()
+    names = set()
+    for script in sweep.installed_scripts(identity):
+        try:
+            relative = Path(script).relative_to(base)
+        except ValueError:
+            continue
+        if len(relative.parts) > 1:
+            names.add(relative.parts[0])
+    return names
+
+
+def split_available(expanded: Sequence[Source], trusted: Collection[str]
+                    ) -> Tuple[List[Source], List[Source]]:
+    """``(ready, available)``: what may be resolved and what may only be shown.
+
+    A listed repo is *available* until the user installs from it: its code is
+    neither cloned nor run. It is *ready* when it is in ``trusted`` or the
+    user pinned a local ``path`` for it. A source from a config file (an
+    explicit ``[[source]]``) is always ready: whoever ships the installer named it.
+    """
+    ready: List[Source] = []
+    available: List[Source] = []
+    for source in expanded:
+        if source.listed and not source.path and source.name not in trusted:
+            available.append(source)
+        else:
+            ready.append(source)
+    return ready, available
 
 
 # --- the convenience wrapper ------------------------------------------------
@@ -916,10 +978,15 @@ def run_installer(config_path, argv=None, default_root_name: str = "tools", **ru
     # why the expansion here is the network-free one.
     quiet = lambda *_: None  # noqa: E731
     pullable: List[Tuple[str, str]] = []
-    roots = [str(p) for p in resolve_sources(
+    # Only repos the user has installed from are roots on this path. A clone
+    # nobody installed from is not run by the login check, and the fallback
+    # without a listing does not take every directory under the root.
+    trusted = installed_repos(root, identity)
+    ready, _ = split_available(
         expand_org_sources(sources, cache_dir=cache_dir, root=root, clone=False,
-                           log=quiet),
-        root, clone=False, log=quiet, pullable=pullable)]
+                           log=quiet, trusted=trusted), trusted)
+    roots = [str(p) for p in resolve_sources(ready, root, clone=False, log=quiet,
+                                             pullable=pullable)]
 
     def pre_discovery(refresh):
         expanded = expand_org_sources(sources, refresh=refresh, cache_dir=cache_dir,

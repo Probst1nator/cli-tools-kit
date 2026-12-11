@@ -188,3 +188,45 @@ def remove_orphan_alias(orphan: OrphanAlias) -> tuple[bool, str]:
         return True, f"Alias '{orphan.name}' already removed"
     except Exception as e:
         return False, f"Failed to remove alias '{orphan.name}': {e}"
+
+
+def installed_scripts(identity=None) -> set:
+    """The absolute scripts that an installed shortcut or alias of this installer runs.
+
+    Read from the files on the host only (our ``.desktop`` files, Windows
+    ``.lnk`` arguments, the alias file or shims), never by running a tool. This
+    is how the installer tells which repos the user has installed from.
+    ``identity`` is the installer whose shortcuts and aliases count; the
+    default is the engine's own.
+    """
+    identity = identity if identity is not None else state.IDENTITY
+    scripts = set()
+    apps = state.APPS_DIR
+    try:
+        names = os.listdir(apps)
+    except OSError:
+        names = []
+    for filename in names:
+        path = os.path.join(apps, filename)
+        if filename.endswith('.lnk') and host.IS_WINDOWS:
+            words = command_words(host.shortcut_arguments(path) or "")
+        elif filename.endswith('.desktop'):
+            exec_line, keywords = None, set()
+            try:
+                with open(path, 'r') as fh:
+                    for line in fh:
+                        if line.startswith('Exec='):
+                            exec_line = line.strip().split('=', 1)[1]
+                        elif line.startswith('Keywords='):
+                            keywords = set(line.strip().split('=', 1)[1].split(';'))
+            except OSError:
+                continue
+            if identity.marker_token not in keywords:
+                continue
+            words = [_exec_script(exec_line)] if exec_line else []
+        else:
+            continue
+        scripts.update(w for w in words if w and w.endswith('.py') and os.path.isabs(w))
+    for cmd in install._load_aliases(identity).values():
+        scripts.update(w for w in command_words(cmd) if w.endswith('.py') and os.path.isabs(w))
+    return scripts
