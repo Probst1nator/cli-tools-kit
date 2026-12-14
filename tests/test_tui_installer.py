@@ -200,3 +200,45 @@ def test_apply_headless_none_skips_skills(monkeypatch: pytest.MonkeyPatch, capsy
     monkeypatch.setattr(gi, "refresh_desktop_database", lambda: None)
     assert tui.apply_headless([_tool("a", skill="a")], "all", "none", targets=[_target("claude", have=[])]) == 0
     assert "Skill" not in capsys.readouterr().out
+
+
+def test_tui_sort_rows_and_state() -> None:
+    r_z = tui.Row(tool=_tool("Zeta", skill="zeta"), install=True, skill=True)
+    r_a = tui.Row(tool=_tool("Alpha"), install=False, skill=False)
+    r_m = tui.Row(tool=_tool("Mid", skill="mid"), install=True, skill=False)
+    rows = [r_z, r_a, r_m]
+    status_by_id = {id(r_z): "installed", id(r_a): "-", id(r_m): "update"}
+
+    assert [r.tool.name for r in tui.sort_rows(rows, "tool", False)] == ["Alpha", "Mid", "Zeta"]
+    assert [r.tool.name for r in tui.sort_rows(rows, "tool", True)] == ["Zeta", "Mid", "Alpha"]
+    # Ties stay A→Z even when sorting descending.
+    assert [r.tool.name for r in tui.sort_rows(rows, "inst", True)] == ["Mid", "Zeta", "Alpha"]
+    assert [r.tool.name for r in tui.sort_rows(rows, "skill", True)] == ["Zeta", "Mid", "Alpha"]
+    assert [r.tool.name for r in tui.sort_rows(rows, "status", True, status_by_id)] == [
+        "Mid", "Zeta", "Alpha",
+    ]
+
+    # Cycle walks every column and returns to None.
+    col, desc = None, False
+    seen = []
+    for _ in range(len(tui.SORT_COLUMNS) + 1):
+        col, desc = tui.cycle_sort_column(col)
+        seen.append(col)
+    assert seen == [k for k, _ in tui.SORT_COLUMNS] + [None]
+
+    # _State.apply_sort keeps cursor on the same row and remaps status indices.
+    st = tui._State(rows=list(rows), targets=[], active=set(), title="t", cursor=2)
+    st.status = {0: "installed", 1: "-", 2: "update"}
+    st.sort_col, st.sort_desc = "status", True
+    st.apply_sort()
+    assert [r.tool.name for r in st.rows] == ["Mid", "Zeta", "Alpha"]
+    assert st.cursor == 0  # followed "Mid"
+    assert st.status == {0: "update", 1: "installed", 2: "-"}
+
+    # Resetting sort_col to None restores the original order.
+    st.sort_col = None
+    st.apply_sort()
+    assert [r.tool.name for r in st.rows] == ["Zeta", "Alpha", "Mid"]
+    assert st.cursor == 2
+    assert st.status == {0: "installed", 1: "-", 2: "update"}
+

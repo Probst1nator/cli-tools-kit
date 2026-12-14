@@ -636,6 +636,69 @@ def apply_headless(tools: List[ToolEntry], names: str, target_keys: str = "claud
 
 # --- the screen ---------------------------------------------------------------
 
+SORT_COLUMNS = (
+    ("tool", False),
+    ("inst", True),
+    ("skill", True),
+    ("mcp", True),
+    ("handle", False),
+    ("status", True),
+)
+_SORT_COL_KEYS = [key for key, _ in SORT_COLUMNS]
+_SORT_COL_DEFAULT_DESC = dict(SORT_COLUMNS)
+_TUI_STATUS_RANK = {"update": 2, "installed": 1, "-": 0, "": 0}
+
+
+def _row_handle(tool: ToolEntry) -> str:
+    return tool.claude_plugin or (tool.alias if "Icon" not in tool.tags
+                                  else tool.desktop_file)
+
+
+def cycle_sort_column(current_col: Optional[str]) -> Tuple[Optional[str], bool]:
+    """Cycle through TUI sort columns: None → tool → inst → … → status → None."""
+    if current_col is None:
+        nxt = _SORT_COL_KEYS[0]
+        return nxt, _SORT_COL_DEFAULT_DESC[nxt]
+    try:
+        idx = _SORT_COL_KEYS.index(current_col)
+    except ValueError:
+        return None, False
+    if idx + 1 >= len(_SORT_COL_KEYS):
+        return None, False
+    nxt = _SORT_COL_KEYS[idx + 1]
+    return nxt, _SORT_COL_DEFAULT_DESC[nxt]
+
+
+def sort_rows(rows: Sequence[Row], col: Optional[str], descending: bool,
+              status_by_id: Optional[Dict[int, str]] = None) -> List[Row]:
+    """Return *rows* sorted by *col* with A→Z tool name tie-breaking."""
+    if col is None:
+        return list(rows)
+    status_by_id = status_by_id or {}
+
+    def _name(r: Row) -> str:
+        return r.tool.name.casefold()
+
+    if col == "tool":
+        return sorted(rows, key=_name, reverse=descending)
+
+    def _val(r: Row):
+        if col == "inst":
+            return 1 if r.install else 0
+        if col == "skill":
+            return (2 if r.skill else 1) if r.has_skill else 0
+        if col == "mcp":
+            return (2 if r.mcp else 1) if r.has_mcp else 0
+        if col == "handle":
+            return _row_handle(r.tool).casefold()
+        if col == "status":
+            return _TUI_STATUS_RANK.get(status_by_id.get(id(r), ""), 0)
+        return _name(r)
+
+    by_name = sorted(rows, key=_name)
+    return sorted(by_name, key=_val, reverse=descending)
+
+
 @dataclass
 class _State:
     rows: List[Row]
@@ -652,6 +715,29 @@ class _State:
     events: "queue.Queue" = field(default_factory=queue.Queue)
     upgrades: List["upgrade.Item"] = field(default_factory=list)
     restart: bool = False   # an upgrade changed the installer; start it again on exit
+    sort_col: Optional[str] = None
+    sort_desc: bool = False
+    default_order: List[Row] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        if not self.default_order:
+            self.default_order = list(self.rows)
+
+    def apply_sort(self) -> None:
+        if not self.rows:
+            return
+        selected = self.rows[self.cursor] if 0 <= self.cursor < len(self.rows) else None
+        status_by_id = {id(row): self.status.get(i, "") for i, row in enumerate(self.rows)}
+        if self.sort_col is None:
+            self.rows = list(self.default_order)
+        else:
+            self.rows = sort_rows(self.rows, self.sort_col, self.sort_desc, status_by_id)
+        self.status = {i: status_by_id.get(id(row), "") for i, row in enumerate(self.rows)}
+        if selected is not None:
+            for i, row in enumerate(self.rows):
+                if row is selected:
+                    self.cursor = i
+                    break
 
     def refresh_status(self) -> None:
         for i, row in enumerate(self.rows):
@@ -722,7 +808,7 @@ def _draw(scr, st: _State) -> None:
     height, width = scr.getmaxyx()
     _put(scr, 0, 1, st.title, curses.A_BOLD)
     _put(scr, 1, 1, "Space install   s skill   m MCP   1-9 target   a all   n none   "
-                    "Enter apply   " + ("u upgrade   " if st.upgrades else "") + "q quit",
+                    "o/O sort   Enter apply   " + ("u upgrade   " if st.upgrades else "") + "q quit",
          curses.A_DIM)
     tline = "Skills go to:"
     for i, target in enumerate(st.targets, start=1):
@@ -739,7 +825,15 @@ def _draw(scr, st: _State) -> None:
         top += 1
     _put(scr, top, 1, "─" * (width - 2))
     name_w = max(12, min(28, max((len(r.tool.name) for r in st.rows), default=12)))
-    header = f"  Inst  Skill  MCP  {'Tool':<{name_w}}  {'Alias / shortcut':<20}  Status"
+    arrow = "▼" if st.sort_desc else "▲"
+
+    def _hdr(col_key: str, text: str, col_w: int = 0) -> str:
+        lbl = f"{text}{arrow}" if st.sort_col == col_key else text
+        return f"{lbl:<{col_w}}" if col_w else lbl
+
+    header = (f"  {_hdr('inst', 'Inst', 5)} {_hdr('skill', 'Skill', 6)} {_hdr('mcp', 'MCP', 4)} "
+              f"{_hdr('tool', 'Tool', name_w)}  {_hdr('handle', 'Alias / shortcut', 20)}  "
+              f"{_hdr('status', 'Status')}")
     _put(scr, top + 1, 1, header, curses.A_UNDERLINE)
 
     log_lines = max(3, min(10, height - 8 - len(st.rows)))
@@ -755,8 +849,7 @@ def _draw(scr, st: _State) -> None:
         else:
             skill = "   "
         mcp = ("[x]" if row.mcp else "[ ]") if row.has_mcp else "   "
-        handle = tool.claude_plugin or (tool.alias if "Icon" not in tool.tags
-                                         else tool.desktop_file)
+        handle = _row_handle(tool)
         line = (f"{inst}   {skill}    {mcp}  {_fit(tool.name, name_w):<{name_w}}  "
                 f"{_fit(handle, 20):<20}  {st.status.get(i, '')}")
         attr = curses.A_REVERSE if i == st.cursor and not st.busy else 0
@@ -858,6 +951,15 @@ def _loop(scr, st: _State) -> None:
         elif ch == ord("n"):
             for row in st.rows:
                 row.install = row.skill = row.mcp = False
+        elif ch == ord("o"):
+            st.sort_col, st.sort_desc = cycle_sort_column(st.sort_col)
+            st.apply_sort()
+        elif ch == ord("O"):
+            if st.sort_col is None:
+                st.sort_col, st.sort_desc = "tool", True
+            else:
+                st.sort_desc = not st.sort_desc
+            st.apply_sort()
         elif ch == ord("u") and st.upgrades:
             items, st.upgrades = st.upgrades, []
             st.result = None

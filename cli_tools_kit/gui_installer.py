@@ -119,15 +119,53 @@ RIGHT_COLS = (
 # The texts each right-hand column shows. A column is made wide enough for its
 # longest text in the current font, so "✗ Not installed" is not cut off when
 # the display scaling makes the font larger than the widths above assume.
+# Header texts include the sort arrow (" ▼") so clicking a column to sort never
+# clips the label or shifts column widths.
 _COLUMN_TEXTS = {
-    "uses": ("Uses", "9999"),
-    "status": ("Status", "✓ Installed", "✗ Not installed", "⟳ Needs Update",
+    "uses": ("Uses ▼", "9999"),
+    "status": ("Status ▼", "✓ Installed", "✗ Not installed", "⟳ Needs Update",
                "⟳ Skill update", "⟳ Update + skill"),
-    "skill": ("Skill",),
-    "mcp": ("MCP",),
-    "icon": ("Icon",),
-    "autostart": ("Auto-Start",),
+    "skill": ("Skill ▼",),
+    "mcp": ("MCP ▼",),
+    "icon": ("Icon ▼",),
+    "autostart": ("Auto-Start ▼",),
 }
+
+# Sortable columns: (key, header_label, default_descending).
+# Clicking a column cycles: default direction → reversed → default grouped view.
+_SORT_COLUMNS = (
+    ("tool", "Tool", False),
+    ("uses", "Uses", True),
+    ("status", "Status", True),
+    ("skill", "Skill", True),
+    ("mcp", "MCP", True),
+    ("icon", "Icon", True),
+    ("autostart", "Auto-Start", True),
+)
+_SORT_LABELS = {key: label for key, label, _ in _SORT_COLUMNS}
+_SORT_DEFAULT_DESC = {key: desc for key, _, desc in _SORT_COLUMNS}
+
+
+def _next_sort_state(current_col: Optional[str], current_desc: bool,
+                     clicked_col: str) -> tuple[Optional[str], bool]:
+    """Return (next_col, next_desc) for a 3-state column header click cycle."""
+    default_desc = _SORT_DEFAULT_DESC.get(clicked_col, False)
+    if current_col != clicked_col:
+        return clicked_col, default_desc
+    if current_desc == default_desc:
+        return clicked_col, not default_desc
+    return None, False
+
+
+def _sort_group_items(items: list, col: str, descending: bool,
+                      value_fn, name_fn) -> list:
+    """Return *items* ordered by *col* with A→Z *name_fn* tie-breaking."""
+    if col == "tool":
+        return sorted(items, key=name_fn, reverse=descending)
+    # Timsort is stable: sort by A→Z name first so ties stay alphabetical
+    # regardless of whether the primary column is ascending or descending.
+    by_name = sorted(items, key=name_fn)
+    return sorted(by_name, key=value_fn, reverse=descending)
 
 _DEBUG_CELL_COLORS = {
     "uses": "#00ffff",
@@ -303,10 +341,14 @@ class InstallerApp:
         self._versions_checking = False   # an upgrade.check() thread is running
         self._check_again: Optional[bool] = None   # a check asked for meanwhile; its force
 
-        # Search/filter tracking
+        # Search/filter and column-sort tracking
         self.search_var = tk.StringVar()
         self.category_widgets: Dict[str, tk.Widget] = {}  # category_name -> frame
+        self._category_order: List[str] = []
         self.tool_group_data: list = []  # list of dicts with filter info
+        self._sort_col: Optional[str] = None
+        self._sort_desc: bool = False
+        self._header_labels: Dict[str, ttk.Label] = {}
 
         # Index tools by key for quick lookup
         for tool in tools:
@@ -712,11 +754,13 @@ class InstallerApp:
         self.style.configure("TCheckbutton", background=t["bg"], foreground=t["fg"])
         self.style.configure("TButton", background=t["bg"])
         self.style.configure("Header.TLabel", font=("", 12, "bold"), foreground=t["fg"])
+        self.style.configure("HeaderSortActive.TLabel", font=("", 12, "bold"), foreground=t["accent"], background=t["bg"])
         self.style.configure("Title.TLabel", font=("", 18, "bold"), foreground=t["title"])
         self.style.configure("ToolName.TLabel", font=("", 10, "bold"), background=t["bg"], foreground=t["fg"])
         self.style.configure("Category.TLabel", font=("", 11, "bold"), foreground=t["category"], background=t["bg"])
         self.style.configure("Accent.TButton", font=("", 10, "bold"))
         self.style.configure("Muted.TLabel", foreground=t["muted"], background=t["bg"])
+        self.style.configure("SortActive.TLabel", foreground=t["accent"], background=t["bg"])
         self.style.configure("Success.TLabel", foreground=t["success"], background=t["bg"])
         # Tag badge styles
         self.style.configure("TagGUI.TLabel", font=("", 8, "bold"), foreground=t["tag_gui"], background=t["bg"])
@@ -796,7 +840,9 @@ class InstallerApp:
         self.tk_frames.clear()
         self.tk_widgets.clear()
         self.category_widgets.clear()
+        self._category_order.clear()
         self.tool_group_data.clear()
+        self._header_labels.clear()
 
         # Destroy all children of root
         for child in self.root.winfo_children():
@@ -983,13 +1029,16 @@ class InstallerApp:
         categories: Dict[str, List[discovery.ToolGroup]] = {}
         for group_label in sorted(tools_by_group):
             categories[group_label] = discovery.group_tools(tools_by_group[group_label])
+        self._category_order = list(categories.keys())
 
         self._desc_labels: List[ttk.Label] = []  # wrapped to the width in _position_window
         self._name_rows: list = []  # (row, info frame, name line), measured in _position_window
         self.expand_vars: Dict[str, tk.BooleanVar] = {}  # Track expanded state
         self.children_frames: Dict[str, ttk.Frame] = {}  # Track child frames for show/hide
 
-        # Column headers — the first row of the tools table (draws the top line)
+        # Column headers — the first row of the tools table (draws the top line).
+        # Every header is clickable to sort by that column (3-state cycle:
+        # default direction → reversed → grouped by category).
         header_container = ttk.Frame(self.scrollable_frame)
         header_container.grid(row=0, column=0, sticky="ew", pady=(5, 0))
         theme_bg = self.theme["bg"]
@@ -1004,16 +1053,24 @@ class InstallerApp:
         self.tk_frames.append(right_headers)
 
         # Tool name header (takes remaining space)
-        ttk.Label(header_row, text="Tool", style="Header.TLabel").pack(
-            side="left", fill="x", expand=True, pady=4)
+        tool_hdr = ttk.Label(header_row, text="Tool", style="Header.TLabel", cursor="hand2")
+        tool_hdr.pack(side="left", fill="x", expand=True, pady=4)
+        tool_hdr.bind("<Button-1>", lambda _e: self._on_sort_column("tool"))
+        self._header_labels["tool"] = tool_hdr
 
         # Fixed-width column headers on the shared table grid
         header_cells = self._build_right_cells(right_headers, theme_bg)
         for col_key, text in (("uses", "Uses"), ("status", "Status"),
                               ("skill", "Skill"), ("mcp", "MCP"), ("icon", "Icon"),
                               ("autostart", "Auto-Start")):
-            ttk.Label(header_cells[col_key], text=text, style="Muted.TLabel",
-                      anchor="center").pack(expand=True, fill="both")
+            cell = header_cells[col_key]
+            cell.configure(cursor="hand2")
+            lbl = ttk.Label(cell, text=text, style="Muted.TLabel",
+                            anchor="center", cursor="hand2")
+            lbl.pack(expand=True, fill="both")
+            cell.bind("<Button-1>", lambda _e, c=col_key: self._on_sort_column(c))
+            lbl.bind("<Button-1>", lambda _e, c=col_key: self._on_sort_column(c))
+            self._header_labels[col_key] = lbl
 
         current_row = 1
         for category, cat_groups in categories.items():
@@ -1166,6 +1223,9 @@ class InstallerApp:
         self.hint_copy_btn.pack(side="left")
 
         self._update_status_labels()
+        if self._sort_col is not None:
+            self._update_sort_headers()
+            self._layout_table()
 
     def _set_emoji_face(self, button: tk.Button, emoji_char: str, size: int = 20) -> None:
         """Put an emoji on a button as a color image, falling back to its text.
@@ -3690,8 +3750,77 @@ class InstallerApp:
                 return False
         return True
 
-    def _apply_search_filter(self):
-        """Filter visible tools based on search query."""
+    def _column_sort_value(self, tool: discovery.ToolEntry, col: str,
+                           custom_icons: Dict[str, str]):
+        """Return the sortable value of *tool* for column *col*."""
+        key = f"{tool.category}_{tool.name}"
+        if col == "tool":
+            return tool.name.casefold()
+        if col == "uses":
+            return self.usage_counts.get(self._get_tool_usage_key(tool), 0)
+        if col == "status":
+            skill_stale = bool(tool.skill_name) and tool.skill_status == "stale"
+            if install.is_installed(tool):
+                if install.needs_update(tool) and skill_stale:
+                    return 4
+                if install.needs_update(tool):
+                    return 3
+                if skill_stale:
+                    return 2
+                return 1
+            return 0
+        if col == "skill":
+            if not tool.skill_name:
+                return 0
+            if key in self.skill_vars:
+                return 2 if self.skill_vars[key].get() else 1
+            return 2 if self._skill_present(tool) else 1
+        if col == "mcp":
+            if not tool.mcp_name:
+                return 0
+            if key in self.mcp_vars:
+                return 2 if self.mcp_vars[key].get() else 1
+            return 2 if self._mcp_present(tool) else 1
+        if col == "icon":
+            custom_path = custom_icons.get(key)
+            if custom_path and os.path.exists(custom_path):
+                return 2
+            lbl = self.icon_labels.get(key)
+            if lbl is not None and bool(lbl.cget("image")):
+                return 1
+            return 0
+        if col == "autostart":
+            if not ("Icon" in tool.tags or tool.cron_schedule):
+                return 0
+            if key in self.autostart_vars:
+                return 2 if self.autostart_vars[key].get() else 1
+            enabled = (autostart.is_autostart_enabled(tool)
+                       if install.is_installed(tool) else tool.default_autostart)
+            return 2 if enabled else 1
+        return tool.name.casefold()
+
+    def _update_sort_headers(self):
+        """Show the active sort arrow and accent style on the sorted column header."""
+        arrow = " ▼" if self._sort_desc else " ▲"
+        for col_key, label in self._header_labels.items():
+            base = _SORT_LABELS.get(col_key, col_key)
+            if col_key == self._sort_col:
+                style = "HeaderSortActive.TLabel" if col_key == "tool" else "SortActive.TLabel"
+                label.configure(text=f"{base}{arrow}", style=style)
+            else:
+                style = "Header.TLabel" if col_key == "tool" else "Muted.TLabel"
+                label.configure(text=base, style=style)
+
+    def _on_sort_column(self, col_key: str):
+        """Cycle sort state for *col_key* and re-grid the table rows."""
+        self._sort_col, self._sort_desc = _next_sort_state(
+            self._sort_col, self._sort_desc, col_key
+        )
+        self._update_sort_headers()
+        self._layout_table()
+
+    def _layout_table(self):
+        """Place visible rows according to the active search filter and column sort."""
         # During _rebuild_ui the placeholder insert fires this trace while
         # self.canvas still points at the just-destroyed old canvas — skip.
         if not hasattr(self, "canvas") or not self.canvas.winfo_exists():
@@ -3700,44 +3829,76 @@ class InstallerApp:
         if query == self._search_placeholder:
             query = ""
 
-        visible_categories: set = set()
-        visible_count = 0
-
-        for group_data in self.tool_group_data:
-            category = group_data['category']
-            always_frames = group_data['always_frames']
-            expand_frame = group_data['expand_frame']
-            expand_key = group_data['expand_key']
-            tools = group_data['tools']
-
-            matches = any(
+        def _matches(group_data) -> bool:
+            return any(
                 self._fuzzy_match(query, f"{t.name} {t.description}")
-                for t in tools
+                for t in group_data['tools']
             )
 
-            if matches:
-                visible_categories.add(category)
-                visible_count += len(tools)
-                for frame in always_frames:
-                    frame.grid()
-                # Restore expand_frame only if group is expanded
-                if expand_frame is not None:
-                    if expand_key and self.expand_vars.get(expand_key, tk.BooleanVar(value=True)).get():
-                        expand_frame.grid()
-                    else:
-                        expand_frame.grid_remove()
-            else:
-                for frame in always_frames:
-                    frame.grid_remove()
-                if expand_frame is not None:
+        def _place_group(group_data, row_idx: int) -> int:
+            for frame in group_data['always_frames']:
+                frame.grid(row=row_idx, column=0, sticky="ew")
+                row_idx += 1
+            expand_frame = group_data['expand_frame']
+            if expand_frame is not None:
+                expand_key = group_data['expand_key']
+                expand_frame.grid(row=row_idx, column=0, sticky="ew")
+                if not (expand_key and self.expand_vars.get(expand_key, tk.BooleanVar(value=True)).get()):
                     expand_frame.grid_remove()
+                row_idx += 1
+            return row_idx
 
-        # Show/hide category headers
-        for cat_name, cat_frame in self.category_widgets.items():
-            if cat_name in visible_categories:
-                cat_frame.grid()
-            else:
+        def _hide_group(group_data) -> None:
+            for frame in group_data['always_frames']:
+                frame.grid_remove()
+            if group_data['expand_frame'] is not None:
+                group_data['expand_frame'].grid_remove()
+
+        visible_count = 0
+        current_row = 1
+
+        if self._sort_col is None:
+            # Default grouped view: category bands in alphabetical order, groups
+            # in their original order inside each band.
+            by_cat: Dict[str, list] = {}
+            for group_data in self.tool_group_data:
+                by_cat.setdefault(group_data['category'], []).append(group_data)
+            for cat_name in self._category_order:
+                cat_groups = by_cat.get(cat_name, [])
+                matched = [gd for gd in cat_groups if _matches(gd)]
+                cat_frame = self.category_widgets.get(cat_name)
+                if matched:
+                    if cat_frame is not None:
+                        cat_frame.grid(row=current_row, column=0, sticky="ew")
+                        current_row += 1
+                elif cat_frame is not None:
+                    cat_frame.grid_remove()
+                for gd in cat_groups:
+                    if gd in matched:
+                        visible_count += len(gd['tools'])
+                        current_row = _place_group(gd, current_row)
+                    else:
+                        _hide_group(gd)
+        else:
+            # Sorted view: hide category bands and order all groups globally.
+            for cat_frame in self.category_widgets.values():
                 cat_frame.grid_remove()
+            custom_icons = (settings.load_config().get("custom_icons", {})
+                            if self._sort_col == "icon" else {})
+            col = self._sort_col
+            ordered = _sort_group_items(
+                self.tool_group_data,
+                col,
+                self._sort_desc,
+                value_fn=lambda gd: self._column_sort_value(gd['tools'][0], col, custom_icons),
+                name_fn=lambda gd: gd['tools'][0].name.casefold(),
+            )
+            for gd in ordered:
+                if _matches(gd):
+                    visible_count += len(gd['tools'])
+                    current_row = _place_group(gd, current_row)
+                else:
+                    _hide_group(gd)
 
         # Update count label
         if query:
@@ -3747,6 +3908,10 @@ class InstallerApp:
 
         # Update scroll region
         self.canvas.configure(scrollregion=self.canvas.bbox("all"))
+
+    def _apply_search_filter(self):
+        """Filter visible tools based on search query."""
+        self._layout_table()
 
     def _toggle_log(self, force_expand: bool = False):
         """Toggle log visibility or force expand."""
@@ -4106,6 +4271,9 @@ class InstallerApp:
                 self.mcp_was[key] = bool(mcp_servers.registered_with(
                     tool.mcp_name, self._targets()[1], tool.mcp_command))
         self._update_status_labels()
+        if self._sort_col is not None:
+            self._update_sort_headers()
+            self._layout_table()
         errors = result["errors"]
 
         summary = (f"Done: {result['installed']} installed, "
@@ -4481,6 +4649,9 @@ class InstallerApp:
         self.orphan_desktops = []
         self.orphan_aliases = []
         self._update_status_labels()
+        if self._sort_col is not None:
+            self._update_sort_headers()
+            self._layout_table()
 
         summary_parts = []
         if result["updated"]:
