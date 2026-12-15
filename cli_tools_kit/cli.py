@@ -141,7 +141,7 @@ def cli_uninstall_all(tools: List[discovery.ToolEntry]):
         if tool.mcp_name:
             mcp_servers.apply(tool.mcp_name, tool.mcp_command, False, harnesses)
         if install.is_installed(tool):
-            success, output = install.remove_tool(tool)
+            success, output = install.remove_row(tool)
             if success:
                 print(f"  [RM] {tool.name}")
                 removed += 1

@@ -330,7 +330,11 @@ def _opencode_stale(tool: ToolEntry) -> bool:
     marks = _opencode_marks()
     stored = marks.get(_mark_key(tool))
     if stored is None:
-        stored = marks.get(tool.skill_name)     # a mark an older version wrote
+        legacy = marks.get(tool.skill_name)     # a mark an older version wrote
+        # Only a tool that _opencode_owned would take it over for can have it.
+        if legacy is not None and ((legacy and legacy == _tool_signature(tool))
+                                   or _skill_name_is_unique(tool)):
+            stored = legacy
     if stored is None:
         return False                            # not the kit's skill: never stale
     claude = skills.read_installed_skill(tool.skill_name, gi.CLAUDE_SKILLS_DIR)
@@ -437,7 +441,7 @@ def default_rows(tools: List[ToolEntry], preselect: Optional[bool] = None,
 
 
 class Step(NamedTuple):
-    kind: str       # install | update | remove | skill_install | skill_remove | mcp_install | mcp_remove
+    kind: str       # install | update | remove | skill_install | skill_remove | mcp_install | mcp_remove | mcp_foreign
     tool: ToolEntry
     target: Optional[object] = None     # a SkillTarget, or an McpTarget for mcp_*
 
@@ -485,7 +489,7 @@ def plan(rows: List[Row], targets: List[SkillTarget], active: Set[str],
             add_missing = not row.mcp_was and target.key in (mcp_active or set())
             ours = have is None or mcp_servers.is_ours(target.key, row.tool.mcp_name, have, argv)
             todo = mcp_servers.action(have, argv, row.mcp, add_missing, ours)
-            if todo in ("install", "remove"):
+            if todo in ("install", "remove", "foreign"):
                 steps.append(Step(f"mcp_{todo}", row.tool, target))
     return steps
 
@@ -500,6 +504,11 @@ def _hint(output: str) -> Optional[str]:
         if match:
             return match.group(1).strip()
     return None
+
+
+def _removed_something(result: Dict[str, object]) -> bool:
+    """A tool, skill or MCP server was removed: a listed repo may be unused now."""
+    return bool(result.get("remove") or result.get("skill_remove") or result.get("mcp_remove"))
 
 
 def execute(steps: List[Step], log: Callable[[str], None]) -> Dict[str, object]:
@@ -542,7 +551,7 @@ def execute(steps: List[Step], log: Callable[[str], None]) -> Dict[str, object]:
             log(f"Removing {tool.name}")
             if gi.is_autostart_enabled(tool):
                 gi.disable_autostart(tool)
-            ok, out = gi.remove_tool(tool)
+            ok, out = gi.remove_row(tool)
         elif step.kind in ("skill_install", "skill_remove") and target is not None:
             adding = step.kind == "skill_install"
             log(f"Skill {tool.skill_name} {'->' if adding else 'removed from'} {target.key}")
@@ -550,6 +559,15 @@ def execute(steps: List[Step], log: Callable[[str], None]) -> Dict[str, object]:
                 ok, out = target.install(tool) if adding else target.uninstall(tool)
             except Exception as exc:  # e.g. a copy into a config dir that is not writable
                 ok, out = False, str(exc)
+        elif step.kind == "mcp_foreign" and target is not None:
+            # Nothing runs: the server is not ours. Say why, as the window does.
+            try:
+                have = target.registered().get(tool.mcp_name)
+            except Exception:
+                have = None
+            log(mcp_servers.foreign_message(tool.mcp_name, target, have,
+                                            [str(a) for a in tool.mcp_command]))
+            continue
         elif step.kind in ("mcp_install", "mcp_remove") and target is not None:
             adding = step.kind == "mcp_install"
             log(f"MCP server {tool.mcp_name} {'->' if adding else 'removed from'} {target.key}")
@@ -658,7 +676,7 @@ def apply_headless(tools: List[ToolEntry], names: str, target_keys: str = "claud
         print("Nothing to do: already installed.")
         return 0
     result = execute(steps, print)
-    if result.get("remove"):
+    if _removed_something(result):
         gi.prune_repos(tools)
     print(f"Done: {summary(result)}.")
     hint = result.get("hint")
@@ -794,7 +812,7 @@ def _worker(steps: List[Step], events: "queue.Queue",
             tools: Optional[Sequence[ToolEntry]] = None) -> None:
     try:
         result = execute(steps, lambda msg: events.put(("log", msg)))
-        if tools is not None and result.get("remove"):
+        if tools is not None and _removed_something(result):
             gi.prune_repos(tools)
     except Exception as exc:  # the screen must come back whatever a tool did
         events.put(("log", f"  FAILED: {exc}"))

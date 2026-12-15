@@ -380,10 +380,20 @@ def action(have: Optional[List[str]], argv: List[str], want: bool,
             return None
         if have is None or ours:
             return "install"
-        return "foreign"
+        # A box that was ticked already says nothing about a server it never owned.
+        return "foreign" if add_missing else None
     if have is None:
         return None
     return "remove" if ours else "foreign"
+
+
+def foreign_message(name: str, target: McpTarget, have: Optional[List[str]],
+                    argv: Sequence[str]) -> str:
+    """Why a server of that name on *target* is left as it is."""
+    why = ("runs another command than the tool advertises, and this "
+           "installer did not register it" if have != list(argv) else
+           "has the tool's command, but this installer did not register it")
+    return f"MCP server {name} on {target.label} {why}; left as it is"
 
 
 def apply(name: str, argv: Sequence[str], want: bool, targets_: List[McpTarget], *,
@@ -402,10 +412,7 @@ def apply(name: str, argv: Sequence[str], want: bool, targets_: List[McpTarget],
             if todo is None:
                 continue
             if todo == "foreign":
-                why = ("runs another command than the tool advertises, and this "
-                       "installer did not register it" if have != argv else
-                       "has the tool's command, but this installer did not register it")
-                log(f"MCP server {name} on {target.label} {why}; left as it is", "error")
+                log(foreign_message(name, target, have, argv), "error")
                 continue
             if todo == "install":
                 ok, out = install_on(target, name, argv)

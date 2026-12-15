@@ -287,6 +287,30 @@ def test_a_pick_that_installs_nothing_is_not_remembered(listed, monkeypatch) -> 
     assert "alpha" in repos.available
 
 
+def test_a_failed_retry_keeps_the_record_of_the_first_pick(listed, monkeypatch) -> None:
+    from cli_tools_kit import install
+    repos = state.REPOS
+    row = next(r for r in repos.available_tools() if r.source_repo == "alpha")
+    real = SimpleNamespace(name="alpha-tool", claude_plugin="")
+    monkeypatch.setattr(discovery, "probe_tree", lambda path: [real])
+    results = iter([(True, ""), (False, "boom")])
+    monkeypatch.setattr(install, "install_tool", lambda t, skip_deps=False: next(results))
+    assert install.install_available(row)[0]
+    assert not install.install_available(row)[0]
+    assert "alpha" in repos.trusted and "alpha" in sources._read_record(IDENTITY)
+
+
+def test_remove_row_never_hands_a_placeholder_to_a_wrapper(listed, monkeypatch) -> None:
+    from cli_tools_kit import install
+    row = next(r for r in state.REPOS.available_tools() if r.source_repo == "alpha")
+    seen: list = []
+    monkeypatch.setattr(install, "remove_tool", lambda t: seen.append(t) or (True, ""))
+    ok, out = install.remove_row(row)
+    assert not ok and "placeholder" in out and seen == []
+    plain = SimpleNamespace(source_repo="")
+    assert install.remove_row(plain) == (True, "") and seen == [plain]
+
+
 def test_a_pick_leaves_claude_plugin_rows_for_an_explicit_pick(listed, monkeypatch) -> None:
     from cli_tools_kit import install
     repos = state.REPOS

@@ -149,6 +149,8 @@ def test_action(have, want, add_missing, expected) -> None:
 def test_action_reports_an_unrecorded_server_with_the_same_command() -> None:
     assert mcp_servers.action(ARGV, ARGV, True, True, ours=False) == "foreign"
     assert mcp_servers.action(ARGV, ARGV, True, False, ours=False) is None
+    assert mcp_servers.action(["/old"], ARGV, True, False, ours=False) is None   # box was ticked
+    assert mcp_servers.action(["/old"], ARGV, True, True, ours=False) == "foreign"
     assert mcp_servers.action(ARGV, ARGV, True, True, ours=True) is None
 
 
@@ -584,6 +586,21 @@ def _folder_tool(tmp_path: Path, name: str, skill: str = "s"):
     return _tool(name=name, skill=skill)._replace(script_path=str(folder / "main.py"))
 
 
+def test_a_shared_legacy_mark_is_not_stale_for_a_tool_that_cannot_own_it(
+        skill_dirs, tmp_path: Path, monkeypatch) -> None:
+    claude, own = skill_dirs
+    first, second = _folder_tool(tmp_path, "one"), _folder_tool(tmp_path, "two")
+    target = tui.opencode_target()
+    assert target.install(first)[0]
+    marks = tui._opencode_marks()
+    tui._write_marks({"s": next(iter(marks.values()))})        # the older, name-only mark
+    monkeypatch.setattr(state, "DISCOVERED_TOOLS", [first, second])
+    (tmp_path / "two" / "main.py").write_text("print('changed')\n")
+    assert not target.stale(second)                            # two shares the name: not ours
+    monkeypatch.setattr(state, "DISCOVERED_TOOLS", [second])
+    assert target.stale(second)                                # unique name: taken over
+
+
 def test_a_second_tool_with_the_same_skill_name_does_not_own_the_first_copy(
         skill_dirs, tmp_path: Path) -> None:
     claude, own = skill_dirs
@@ -812,9 +829,37 @@ def test_the_text_screen_leaves_a_foreign_server_alone(monkeypatch) -> None:
     have = {"esc": ["/usr/bin/node", "mine.js"]}
     target = _servers(have)
     row = tui.Row(_tool(), install=True, skill=False, mcp=True)
+    steps = tui.plan([row], [], set(), [target], {"fake"})
+    assert [s.kind for s in steps] == ["mcp_foreign"]
+    lines: list = []
+    result = tui.execute(steps, lines.append)
+    assert "another command" in "\n".join(lines) and "left as it is" in "\n".join(lines)
+    assert have == {"esc": ["/usr/bin/node", "mine.js"]} and not result.get("errors")
+    row.mcp_was, row.mcp = True, False      # unticked: the reason is given, nothing removed
+    assert [s.kind for s in tui.plan([row], [], set(), [target], {"fake"})] == ["mcp_foreign"]
+    row.mcp_was, row.mcp = True, True       # ticked already: Apply stays quiet
     assert tui.plan([row], [], set(), [target], {"fake"}) == []
-    row.mcp_was, row.mcp = True, False
-    assert tui.plan([row], [], set(), [target], {"fake"}) == []
+
+
+def test_a_ticked_box_is_not_nagged_about_a_foreign_server() -> None:
+    lines: list = []
+    target = _servers({"esc": ["/usr/bin/node", "x.js"]})
+    log = lambda msg, tag="info": lines.append(msg)  # noqa: E731
+    mcp_servers.apply("esc", ARGV, True, [target], add_missing=False, log=log)
+    assert lines == []
+    mcp_servers.apply("esc", ARGV, True, [target], add_missing=True, log=log)
+    assert len(lines) == 1 and "left as it is" in lines[0]
+
+
+def test_removal_of_only_a_skill_or_server_prunes_the_repo(monkeypatch) -> None:
+    pruned: list = []
+    monkeypatch.setattr(gi, "prune_repos", lambda tools: pruned.append(1))
+    for key, hit in (("skill_remove", True), ("mcp_remove", True), ("install", False)):
+        monkeypatch.setattr(tui, "execute", lambda steps, log, key=key: {key: 1})
+        pruned.clear()
+        events: queue.Queue = queue.Queue()
+        tui._worker([], events, [])
+        assert bool(pruned) is hit
 
 
 def test_uninstall_all_touches_only_tools_that_are_installed(monkeypatch, capsys) -> None:

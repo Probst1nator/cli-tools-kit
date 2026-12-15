@@ -218,6 +218,9 @@ def install_available(tool: discovery.ToolEntry, skip_deps: bool = False) -> tup
     if repos is None:
         return False, f"{tool.name}: no source to fetch it from"
     listed = repos.available.get(tool.source_repo)
+    # Only the call that makes the pick may undo it: a failed retry of a pick
+    # that already installed tools must keep its record.
+    picked_here = tool.source_repo not in repos.fetched
     # A second install of the same row (Update all, a retry) reuses this
     # session's pick instead of failing with "not in the listing".
     ok, found = repos.fetch(tool.source_repo)
@@ -229,7 +232,8 @@ def install_available(tool: discovery.ToolEntry, skip_deps: bool = False) -> tup
     plugin_rows = [t for t in tools if t.claude_plugin]
     tools = [t for t in tools if not t.claude_plugin]
     if not tools and not plugin_rows:
-        repos.forget(tool.source_repo, listed)
+        if picked_here:
+            repos.forget(tool.source_repo, listed)
         return False, f"{tool.name}: {found} holds no tool to install"
     outputs, all_ok, any_ok = [f"{tool.name}: using {found}"], True, False
     for real in tools:
@@ -239,7 +243,7 @@ def install_available(tool: discovery.ToolEntry, skip_deps: bool = False) -> tup
         outputs.append(f"{real.name}: {'installed' if done else 'FAILED'}")
         if out:
             outputs.append(out)
-    if not any_ok and not plugin_rows:
+    if not any_ok and not plugin_rows and picked_here:
         # Nothing was installed, so the pick does not make the repo trusted.
         repos.forget(tool.source_repo, listed)
     if plugin_rows:
@@ -295,6 +299,18 @@ def install_row(tool: discovery.ToolEntry, skip_deps: bool = False) -> tuple[boo
     if tool.source_repo:
         return install_available(tool, skip_deps)
     return install_tool(tool, skip_deps)
+
+
+def remove_row(tool: discovery.ToolEntry) -> tuple[bool, str]:
+    """Remove one row, whatever a wrapper did to ``remove_tool``.
+
+    Every screen and ``--uninstall-all`` call this, not ``remove_tool``. A
+    placeholder row for a listed repo (``source_repo``) never reaches a
+    wrapper's own ``remove_tool``.
+    """
+    if tool.source_repo:
+        return False, _PLACEHOLDER_REMOVE.format(name=tool.source_repo)
+    return remove_tool(tool)
 
 
 def prune_repos(tools) -> None:

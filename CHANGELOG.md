@@ -19,6 +19,19 @@ reach PyPI with this release.
   reverses the order. Rows with the same value keep A to Z by tool name.
 
 ### Fixed
+- The text screen and `--apply NAME --mcp-target ...` now say why an MCP server
+  was left alone when it is not one the installer registered, with the same
+  message the window logs. They used to print "Nothing to do" without a reason.
+- The window no longer logs "left as it is" on every Apply for such a server
+  when its box was already ticked. The line appears only when the box changed.
+- A listed repo is forgotten after the last skill or MCP server of its tools is
+  removed, not only after a shortcut or alias. Window, text screen and `--apply`.
+- A failed second install of a listed repo picked earlier in the same session no
+  longer drops the record of the first, successful pick.
+- Removal goes through `install.remove_row`, which refuses a listed-repo
+  placeholder row before it can reach a wrapper's own `remove_tool`.
+- The text screen no longer marks an opencode skill copy as outdated for a tool
+  that shares its skill name with another and cannot take the old mark over.
 - An opencode skill copy that an older version made can be updated and removed
   again after its tool changed. The older version kept the mark under the skill
   name alone, and the current one takes it over only for an unchanged tool, so

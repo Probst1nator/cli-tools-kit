@@ -4111,7 +4111,7 @@ class InstallerApp:
                         autostart.disable_autostart(tool)
                         if key in autostart_state:
                             events.put(("uncheck_autostart", key))
-                    success, output = install.remove_tool(tool)
+                    success, output = install.remove_row(tool)
                     if success:
                         removed += 1
                         log(f"  ✓ {tool.name} removed", "success")
@@ -4193,7 +4193,7 @@ class InstallerApp:
                 counts["mcp_removed"] += done["removed"]
                 counts["errors"] += done["errors"]
 
-            if removed:
+            if removed or counts["skills_removed"] or counts["mcp_removed"]:
                 install.prune_repos(self.tools)
             install.refresh_desktop_database()
         except Exception as e:
