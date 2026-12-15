@@ -334,6 +334,8 @@ def _opencode_stale(tool: ToolEntry) -> bool:
     stored = marks.get(_mark_key(tool))
     if stored is None:
         stored = marks.get(tool.skill_name)     # a mark an older version wrote
+    if stored is None:
+        return False                            # not the kit's skill: never stale
     return stored != _tool_signature(tool)
 
 

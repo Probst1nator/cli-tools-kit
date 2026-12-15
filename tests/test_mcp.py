@@ -654,6 +654,15 @@ def test_an_older_mark_is_taken_over_by_a_changed_tool_with_a_unique_name(
     assert target.uninstall(tool)[0] and not (own / "s").exists()
 
 
+def test_a_skill_the_kit_did_not_make_is_never_stale(skill_dirs, tmp_path: Path) -> None:
+    claude, own = skill_dirs
+    tool = _folder_tool(tmp_path, "one")
+    (own / "s").mkdir(parents=True)
+    (own / "s" / "SKILL.md").write_text("---\nname: s\n---\nmine\n")
+    target = tui.opencode_target()
+    assert target.installed(tool) and not target.stale(tool)
+
+
 def test_an_older_mark_is_not_taken_over_by_a_changed_tool_with_a_shared_name(
         skill_dirs, tmp_path: Path, monkeypatch) -> None:
     claude, own = skill_dirs
@@ -741,6 +750,17 @@ def test_a_server_the_user_registered_is_not_replaced_or_removed() -> None:
     assert any("did not register" in line for line in lines)
     assert mcp_servers.registered_with("esc", [target], ARGV) == []      # box stays unticked
     assert mcp_servers.registered_with("esc", [target]) == [target]
+
+
+def test_the_foreign_message_names_the_real_reason() -> None:
+    lines: list = []
+    log = lambda msg, tag="info": lines.append(msg)  # noqa: E731
+    same = _servers({"esc": list(ARGV)})
+    mcp_servers.apply("esc", ARGV, False, [same], log=log)
+    assert "another command" not in lines[-1] and "did not register" in lines[-1]
+    other = _servers({"esc": ["/usr/bin/node", "x.js"]})
+    mcp_servers.apply("esc", ARGV, False, [other], log=log)
+    assert "another command" in lines[-1]
 
 
 def test_the_kit_replaces_and_removes_what_it_registered_itself() -> None:

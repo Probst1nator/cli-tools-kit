@@ -3776,11 +3776,13 @@ class InstallerApp:
                 return 2 if self.skill_vars[key].get() else 1
             return 2 if self._skill_present(tool) else 1
         if col == "mcp":
-            if not tool.mcp_name:
+            if not (tool.mcp_name and tool.mcp_command):
                 return 0
             if key in self.mcp_vars:
                 return 2 if self.mcp_vars[key].get() else 1
-            return 2 if self._mcp_present(tool) else 1
+            from . import mcp_servers
+            return 2 if mcp_servers.registered_with(
+                tool.mcp_name, self._targets()[1], tool.mcp_command) else 1
         if col == "icon":
             custom_path = custom_icons.get(key)
             if custom_path and os.path.exists(custom_path):

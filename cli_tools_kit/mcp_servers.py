@@ -271,8 +271,8 @@ def _safe(fn: Callable, default):
 # A server is keyed by name in each harness, and the user can have one of that
 # name from elsewhere. The kit writes down what it registered (per harness and
 # name: the argv) and replaces or removes a server only when the command in the
-# harness is that one, or is the command the tool advertises now. Anything else
-# under the name is the user's and is left alone.
+# harness is that one (the argv is not compared). Anything else under the name
+# is the user's and is left alone.
 
 RECORD_NAME = "mcp-registered.json"
 
@@ -402,8 +402,10 @@ def apply(name: str, argv: Sequence[str], want: bool, targets_: List[McpTarget],
             if todo is None:
                 continue
             if todo == "foreign":
-                log(f"MCP server {name} on {target.label} runs another command that "
-                    f"this installer did not register; left as it is", "error")
+                why = ("runs another command than the tool advertises, and this "
+                       "installer did not register it" if have != argv else
+                       "has the tool's command, but this installer did not register it")
+                log(f"MCP server {name} on {target.label} {why}; left as it is", "error")
                 continue
             if todo == "install":
                 ok, out = install_on(target, name, argv)

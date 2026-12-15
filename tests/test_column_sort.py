@@ -237,3 +237,16 @@ def test_gui_sort_preserves_unsaved_edits_search_and_theme_rebuild(tk_app) -> No
     assert app._header_labels["uses"].cget("text") == "Uses ▼"
 
     assert errors == []
+
+
+def test_mcp_sort_value_without_a_box_asks_the_harnesses(monkeypatch) -> None:
+    from types import SimpleNamespace
+    from cli_tools_kit import mcp_servers
+    seen = []
+    monkeypatch.setattr(mcp_servers, "registered_with",
+                        lambda name, targets, argv=None: seen.append((name, argv)) or ["t"])
+    app = SimpleNamespace(mcp_vars={}, _targets=lambda: ([], ["harness"]))
+    value = lambda **kw: gi.InstallerApp._column_sort_value(  # noqa: E731
+        app, SimpleNamespace(category="c", name="n", **kw), "mcp", {})
+    assert value(mcp_name="m", mcp_command=["x"]) == 2 and seen == [("m", ["x"])]
+    assert value(mcp_name="m", mcp_command=[]) == 0     # no box is drawn for it
