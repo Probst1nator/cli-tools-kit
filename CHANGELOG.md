@@ -32,8 +32,24 @@ reach PyPI with this release.
   shortcut on every login `--check` and `--update-all`. It also claims a
   shortcut only when the installer's marker is a whole `Keywords=` entry, not a
   substring.
+- A listed repo that `installer.local.toml` pins to a directory outside the
+  root no longer vanishes after you install from it. Such a pin is ignored with
+  a message (a pin counts only for a directory directly under the root), and
+  the repo keeps its row.
+- An opencode skill that this installer did not make is no longer shown as
+  "(update available)", and Apply no longer logs an error for it every time.
+- Sorting the window by the MCP column no longer fails for a tool without a
+  checkbox in that column.
+- The message for an MCP server that the installer left alone says why. It no
+  longer claims a different command when the command is the same.
+- Forgetting a pick that installed nothing also removes its directory from the
+  directories the installer scans in that session.
 
 ### Security
+- Trusting a repo in a subfolder (`org/lab`) no longer trusts its siblings
+  (`org/other`). The installer used to remember only the first folder name, so
+  a directory planted next to it skipped the checks for an existing checkout.
+  An older record with the first folder name still works for a top-level repo.
 - A repo from an org listing is no longer cloned and run when the installer
   starts. Every start (`--list`, `--check`, the window) used to clone every
   topic-tagged repo of the org and run its `main.py --advertise`, so anyone who
