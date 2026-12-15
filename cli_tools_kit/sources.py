@@ -811,7 +811,7 @@ def existing_refusal(source: Source, directory: Path) -> Optional[str]:
 def _unchecked(source: Source, trusted: Optional[Collection[str]]) -> bool:
     """Whether a directory of this source is used without the existing-checkout checks."""
     return (trusted is None or source.listed or not source.url
-            or source.name in trusted or source.name.split("/")[0] in trusted)
+            or source.name in trusted)
 
 
 def _resolve_one(source: Source, root: Path, refresh: bool, log: Callable,
@@ -943,7 +943,9 @@ def installed_repos(root, identity=None) -> set:
         except (ValueError, OSError, RuntimeError):
             continue
         if len(relative.parts) > 1:
-            names.add(relative.parts[0])
+            # Every directory prefix: a/b trusts a/b, never its sibling a/c.
+            for end in range(1, len(relative.parts)):
+                names.add("/".join(relative.parts[:end]))
     return names
 
 
@@ -959,6 +961,15 @@ def _pin_trusted(source: Source, trusted: Collection[str], root=None) -> bool:
         real = Path(source.path).resolve()
         return (real.parent == Path(os.path.expanduser(str(root))).resolve()
                 and real.name in trusted)
+    except (OSError, RuntimeError):
+        return False
+
+
+def _pin_in_root(source: Source, root) -> bool:
+    """Whether ``source.path`` resolves to a directory directly under ``root``."""
+    try:
+        return (Path(source.path).resolve().parent
+                == Path(os.path.expanduser(str(root))).resolve())
     except (OSError, RuntimeError):
         return False
 
@@ -990,6 +1001,12 @@ def split_available(expanded: Sequence[Source], trusted: Collection[str], root=N
     ready: List[Source] = []
     available: List[Source] = []
     for source in expanded:
+        if source.listed and source.path and root is not None and not _pin_in_root(source, root):
+            if log is not None:
+                log(f"{source.name}: the path {source.path} in installer.local.toml is "
+                    "ignored: a pin counts only for a directory directly under the root "
+                    "that you installed from")
+            source = dataclasses.replace(source, path=None, pinned=False)
         if source.listed:
             (ready if _is_trusted(source, trusted, root) else available).append(source)
         elif source.pinned and source.path and not _pin_trusted(source, trusted, root):
@@ -1056,7 +1073,9 @@ class _Repos:
     def forget(self, name: str, source: Optional[Source] = None) -> None:
         """Undo a pick that installed nothing: drop the record and offer the row again."""
         marks = {name, self.dirs.pop(name, name)}
-        self.fetched.pop(name, None)
+        path = self.fetched.pop(name, None)
+        if path in self.roots:
+            self.roots.remove(path)
         _write_record(self.identity, _read_record(self.identity) - marks, lambda *_: None)
         self.refresh_trust()
         if source is not None and name not in self.trusted:

@@ -181,7 +181,52 @@ def test_a_pin_outside_the_root_is_not_trusted_by_its_directory_name(tmp_path) -
     root.mkdir()
     source = sources.Source(name="BlogGen", path=str(other), listed=True)
     ready, available = sources.split_available([source], {"bloggen"}, root)
-    assert available == [source] and ready == []
+    assert available == [dataclasses.replace(source, path=None)] and ready == []
+
+
+def test_a_listed_repo_pinned_outside_the_root_keeps_a_row_after_a_pick(
+        tmp_path, monkeypatch, engine_state) -> None:
+    other = tmp_path / "elsewhere" / "BlogGen"
+    other.mkdir(parents=True)
+    root = tmp_path / "root"
+    root.mkdir()
+    lines: list = []
+    source = sources.Source(name="BlogGen", path=str(other), listed=True, pinned=True)
+    # Picked: the name is recorded. The pin is ignored, so the repo is not lost.
+    ready, available = sources.split_available([source], {"BlogGen"}, root, lines.append)
+    assert [s.path for s in ready] == [None] and available == []
+    assert any("ignored" in line for line in lines)
+    # Not picked: it is an available row, with no pin for the pick to use.
+    ready, available = sources.split_available([source], set(), root)
+    assert ready == [] and [s.path for s in available] == [None]
+
+
+def test_trusting_a_nested_repo_does_not_trust_its_sibling(tmp_path, monkeypatch,
+                                                           engine_state) -> None:
+    real = tmp_path / "real"
+    marks = tmp_path / "marks"
+    marks.mkdir()
+    script = _tool(real / "org", "lab", marks)
+    monkeypatch.setattr(state, "IDENTITY", IDENTITY)
+    monkeypatch.setattr(state, "ALIASES_FILE", IDENTITY.aliases_path)
+    _alias(None, script, "lab")
+    trusted = sources.installed_repos(real, IDENTITY)
+    assert "org/lab" in trusted
+    lab = sources.Source(name="org/lab", url="https://github.com/o/lab.git")
+    other = sources.Source(name="org/other", url="https://github.com/o/other.git")
+    assert sources._unchecked(lab, trusted)
+    assert not sources._unchecked(other, trusted)
+    # An older record holds the first segment only: it still trusts a top-level repo.
+    assert sources._unchecked(sources.Source(name="org", url="https://x/o.git"), {"org"})
+
+
+def test_forgetting_a_pick_removes_its_path_from_the_discovery_roots(listed) -> None:
+    repos = state.REPOS
+    path = str(listed.root / "alpha")
+    repos.fetched["alpha"] = path
+    repos.roots.append(path)
+    repos.forget("alpha")
+    assert path not in repos.roots
 
 
 # --- C: a directory that is already there -----------------------------------------
@@ -597,7 +642,7 @@ def test_a_pin_to_a_planted_dir_does_not_ready_a_trusted_listed_source(tmp_path)
     listed_pin = sources.Source(name="alpha", url="https://github.com/acme/alpha.git",
                                 path=str(planted), listed=True, pinned=True)
     ready, available = sources.split_available([listed_pin], {"alpha"}, root)
-    assert ready == [] and available == [listed_pin]
+    assert [s.path for s in ready] == [None] and available == []
     # The same pin onto the installed directory is the supported case.
     (root / "alpha").mkdir()
     own = sources.Source(name="alpha", path=str(root / "alpha"), listed=True, pinned=True)
@@ -606,7 +651,7 @@ def test_a_pin_to_a_planted_dir_does_not_ready_a_trusted_listed_source(tmp_path)
     deeper = root / "x" / "alpha"
     deeper.mkdir(parents=True)
     far = sources.Source(name="alpha", path=str(deeper), listed=True, pinned=True)
-    assert sources.split_available([far], {"alpha"}, root)[0] == []
+    assert [s.path for s in sources.split_available([far], {"alpha"}, root)[0]] == [None]
 
 
 def test_a_pin_to_a_planted_dir_is_dropped_for_an_explicit_source(tmp_path) -> None:
