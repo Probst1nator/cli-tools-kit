@@ -224,7 +224,11 @@ def install_available(tool: discovery.ToolEntry, skip_deps: bool = False) -> tup
     if not ok:
         return False, found
     tools = discovery.probe_tree(found)
-    if not tools:
+    # A Claude Code plugin row is installed only when the user picks it, after
+    # the restart: here it would skip the per-config-dir expansion.
+    plugin_rows = [t for t in tools if t.claude_plugin]
+    tools = [t for t in tools if not t.claude_plugin]
+    if not tools and not plugin_rows:
         repos.forget(tool.source_repo, listed)
         return False, f"{tool.name}: {found} holds no tool to install"
     outputs, all_ok, any_ok = [f"{tool.name}: using {found}"], True, False
@@ -235,9 +239,11 @@ def install_available(tool: discovery.ToolEntry, skip_deps: bool = False) -> tup
         outputs.append(f"{real.name}: {'installed' if done else 'FAILED'}")
         if out:
             outputs.append(out)
-    if not any_ok:
+    if not any_ok and not plugin_rows:
         # Nothing was installed, so the pick does not make the repo trusted.
         repos.forget(tool.source_repo, listed)
+    if plugin_rows:
+        outputs.append(f"{len(plugin_rows)} Claude Code plugin row(s) left for an explicit pick.")
     if all_ok:
         outputs.append("Restart the installer to see the tools of this repo.")
     return all_ok, "\n".join(outputs)

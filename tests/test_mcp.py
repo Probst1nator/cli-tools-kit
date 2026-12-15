@@ -146,6 +146,12 @@ def test_action(have, want, add_missing, expected) -> None:
     assert mcp_servers.action(have, ARGV, want, add_missing) == expected
 
 
+def test_action_reports_an_unrecorded_server_with_the_same_command() -> None:
+    assert mcp_servers.action(ARGV, ARGV, True, True, ours=False) == "foreign"
+    assert mcp_servers.action(ARGV, ARGV, True, False, ours=False) is None
+    assert mcp_servers.action(ARGV, ARGV, True, True, ours=True) is None
+
+
 def test_opencode_install_runs_mcp_add_and_uninstall_edits_the_file(
         opencode_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     config = opencode_dir / "opencode.jsonc"
@@ -659,6 +665,18 @@ def test_a_skill_the_kit_did_not_make_is_never_stale(skill_dirs, tmp_path: Path)
     tool = _folder_tool(tmp_path, "one")
     (own / "s").mkdir(parents=True)
     (own / "s" / "SKILL.md").write_text("---\nname: s\n---\nmine\n")
+    target = tui.opencode_target()
+    assert target.installed(tool) and not target.stale(tool)
+
+
+def test_an_unmarked_opencode_skill_is_not_stale_next_to_a_differing_claude_copy(
+        skill_dirs, tmp_path: Path) -> None:
+    claude, own = skill_dirs
+    tool = _folder_tool(tmp_path, "one")._replace(skill_status="stale")
+    (own / "s").mkdir(parents=True)
+    (own / "s" / "SKILL.md").write_text("---\nname: s\n---\nmine\n")
+    (claude / "s").mkdir()
+    (claude / "s" / "SKILL.md").write_text("---\nname: s\n---\ndifferent\n")
     target = tui.opencode_target()
     assert target.installed(tool) and not target.stale(tool)
 

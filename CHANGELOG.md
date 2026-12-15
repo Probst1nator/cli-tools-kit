@@ -44,6 +44,14 @@ reach PyPI with this release.
   longer claims a different command when the command is the same.
 - Forgetting a pick that installed nothing also removes its directory from the
   directories the installer scans in that session.
+- An opencode skill that this installer did not make is not shown as stale
+  even when a Claude Code skill of the same name exists and differs.
+- Picking a listed repo no longer installs its Claude Code plugin rows. They
+  show up after the restart and are installed when you pick them.
+- Ticking MCP for a server that has the tool's command but was not registered by
+  this installer now logs that it was left as it is, instead of doing nothing.
+- A listed repo whose pin points outside the root no longer takes the pin's
+  folder name for pruning and forgetting its record.
 
 ### Security
 - Trusting a repo in a subfolder (`org/lab`) no longer trusts its siblings

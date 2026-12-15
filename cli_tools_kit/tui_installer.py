@@ -327,15 +327,15 @@ def _opencode_stale(tool: ToolEntry) -> bool:
         return False
     if own is None:
         return False
-    claude = skills.read_installed_skill(tool.skill_name, gi.CLAUDE_SKILLS_DIR)
-    if claude is not None:
-        return own != claude or tool.skill_status == "stale"
     marks = _opencode_marks()
     stored = marks.get(_mark_key(tool))
     if stored is None:
         stored = marks.get(tool.skill_name)     # a mark an older version wrote
     if stored is None:
         return False                            # not the kit's skill: never stale
+    claude = skills.read_installed_skill(tool.skill_name, gi.CLAUDE_SKILLS_DIR)
+    if claude is not None:
+        return own != claude or tool.skill_status == "stale"
     return stored != _tool_signature(tool)
 
 

@@ -376,7 +376,7 @@ def action(have: Optional[List[str]], argv: List[str], want: bool,
     as it is, and the caller says so.
     """
     if want:
-        if have == argv or (have is None and not add_missing):
+        if (have == argv and (ours or not add_missing)) or (have is None and not add_missing):
             return None
         if have is None or ours:
             return "install"

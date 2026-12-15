@@ -174,6 +174,23 @@ def test_a_pinned_repo_the_user_installed_from_keeps_working(tmp_path, captured,
     assert captured["repos"].available == {}
 
 
+def test_an_ignored_pin_does_not_set_the_directory_name_of_a_listed_repo(
+        tmp_path, captured, monkeypatch) -> None:
+    root, marks = tmp_path / "root", tmp_path / "marks"
+    root.mkdir()
+    marks.mkdir()
+    outside = tmp_path / "elsewhere" / "unrelated"
+    outside.mkdir(parents=True)
+    _listing(Path(IDENTITY.cache_path), "BlogGen")
+    config = _config(tmp_path)
+    (tmp_path / "installer.local.toml").write_text(
+        f'[[source]]\nname = "BlogGen"\npath = "{outside}"\n', encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["installer.py"])
+    sources.run_installer(config, argv=["--check", "--root", str(root)], identity=IDENTITY)
+    assert "BlogGen" in captured["repos"].available
+    assert captured["repos"].dirs.get("BlogGen") != "unrelated"
+
+
 def test_a_pin_outside_the_root_is_not_trusted_by_its_directory_name(tmp_path) -> None:
     other = tmp_path / "elsewhere" / "bloggen"
     other.mkdir(parents=True)
@@ -270,11 +287,26 @@ def test_a_pick_that_installs_nothing_is_not_remembered(listed, monkeypatch) -> 
     assert "alpha" in repos.available
 
 
+def test_a_pick_leaves_claude_plugin_rows_for_an_explicit_pick(listed, monkeypatch) -> None:
+    from cli_tools_kit import install
+    repos = state.REPOS
+    row = next(r for r in repos.available_tools() if r.source_repo == "alpha")
+    plugin = SimpleNamespace(name="alpha-plugin", claude_plugin="p@m")
+    plain = SimpleNamespace(name="alpha-tool", claude_plugin="")
+    monkeypatch.setattr(discovery, "probe_tree", lambda path: [plugin, plain])
+    installed: list = []
+    monkeypatch.setattr(install, "install_tool",
+                        lambda t, skip_deps=False: installed.append(t.name) or (True, ""))
+    ok, out = install.install_available(row)
+    assert ok and installed == ["alpha-tool"]
+    assert "left for an explicit pick" in out and "alpha" in repos.trusted
+
+
 def test_a_second_install_of_a_picked_row_reuses_the_pick(listed, monkeypatch) -> None:
     from cli_tools_kit import install
     repos = state.REPOS
     row = next(r for r in repos.available_tools() if r.source_repo == "alpha")
-    real = SimpleNamespace(name="alpha-tool")
+    real = SimpleNamespace(name="alpha-tool", claude_plugin="")
     monkeypatch.setattr(discovery, "probe_tree", lambda path: [real])
     monkeypatch.setattr(install, "install_tool",
                         lambda t, skip_deps=False: install.install_available(t, skip_deps)

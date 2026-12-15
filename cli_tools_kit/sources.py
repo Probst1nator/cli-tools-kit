@@ -1392,7 +1392,7 @@ def run_installer(config_path, argv=None, default_root_name: str = "tools", **ru
                                       trusted=repos.trusted)
         ready, available = split_available(expanded, repos.trusted, root, log)
         repos.available = {source.name: source for source in available}
-        repos.dirs = {source.name: Path(source.path).name for source in expanded
+        repos.dirs = {source.name: Path(source.path).name for source in (*ready, *available)
                       if source.path}
         found: List[Tuple[str, str]] = []
         # A refusal is said on stderr even on the quiet start-up pass, once.
