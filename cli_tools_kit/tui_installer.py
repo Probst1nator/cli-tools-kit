@@ -803,9 +803,9 @@ class _State:
             else:
                 self.status[i] = "-"
             if row.has_mcp:
-                row.mcp_was = bool(mcp_servers.registered_with(row.tool.mcp_name,
-                                                               self.mcp_targets,
-                                                               row.tool.mcp_command))
+                row.mcp_was = mcp_servers.box_state(
+                    row.tool.mcp_name, self.mcp_targets, row.tool.mcp_command,
+                    row.mcp and gi.is_installed(row.tool))
 
 
 def _worker(steps: List[Step], events: "queue.Queue",

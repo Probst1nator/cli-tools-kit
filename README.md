@@ -507,12 +507,25 @@ root = "/home/me/checkouts"
 
 [[source]]
 name = "acme/lab"
-path = "/home/me/work/lab-tools"
+path = "/home/me/checkouts/lab-tools"
 ```
 
-A source resolves in this order: the path from the local file, then the `path`
-from the tracked file, then an existing `<root>/<name>`, then a clone of `url`
-into `<root>/<name>`.
+A `path` from the local file is used only when it points to a directory directly
+under the root and you have installed from that directory. The kit checks the
+directory's own name, not the source's `name`. "Installed from" means one of two
+things: an installed shortcut or alias of this installer runs a script from that
+directory, or the directory is a repo you picked from an org listing (the
+installer records the pick). A pin outside the root, deeper than one level under
+it, or in a directory you have not installed from is ignored. The kit logs one
+line and resolves the source as if there were no pin. The local file can sync
+between machines, so the kit does not take a path from it on faith. In the
+example, the pin takes effect once a shortcut or alias runs a script from
+`/home/me/checkouts/lab-tools`. For a listed repo, a pin outside the root is
+ignored in every case.
+
+A source resolves in this order: the path from the local file, if the rule above
+lets it through, then the `path` from the tracked file, then an existing
+`<root>/<name>`, then a clone of `url` into `<root>/<name>`.
 
 The root is `--root DIR` if given, else the local file's `root`, else the answer
 to a question. The GUI asks in a small dialog before discovery, the text screen

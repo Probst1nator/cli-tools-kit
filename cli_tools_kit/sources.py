@@ -1082,7 +1082,10 @@ class _Repos:
             self.available[name] = source
 
     def installed(self, name: str) -> bool:
-        return name in self.trusted
+        source = self.available.get(name)
+        if source is None:
+            return name in self.trusted
+        return _is_trusted(source, self.trusted, self.root)
 
     def available_tools(self) -> list:
         """One row per listed repo that is not installed, from the listing alone."""
@@ -1090,7 +1093,7 @@ class _Repos:
         rows = []
         for name, source in sorted(self.available.items()):
             target = _target_for(name, self.root)
-            if target is None or name in self.trusted:
+            if target is None or _is_trusted(source, self.trusted, self.root):
                 continue
             note = "available, not installed"
             if source.topics:
@@ -1156,7 +1159,7 @@ class _Repos:
         if target is not None:
             candidates.append(target)
         existing = next((c for c in candidates if c.is_dir()), None)
-        if existing is not None and name not in self.trusted:
+        if existing is not None and not _is_trusted(source, self.trusted, self.root):
             why = self._check_existing(source, existing)
             if why:
                 return False, f"{name}: refused ({why})"

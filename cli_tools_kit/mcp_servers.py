@@ -345,6 +345,19 @@ def registered_with(name: str, targets_: List[McpTarget],
     return out
 
 
+def box_state(name: str, targets_: List[McpTarget], argv: Sequence[str],
+              ticked: bool) -> bool:
+    """What an MCP box counts as after an Apply, so the next Apply sees no change.
+
+    True when the kit's own server is registered. Also true for a ticked box whose
+    server of that name the kit did not register: Apply has said "left as it is"
+    for it once, and says it again only when the box changes.
+    """
+    if registered_with(name, targets_, argv):
+        return True
+    return ticked and bool(registered_with(name, targets_))
+
+
 def install_on(target: McpTarget, name: str, argv: Sequence[str]) -> Tuple[bool, str]:
     """``target.install`` plus the record of what was registered."""
     ok, out = target.install(name, list(argv))

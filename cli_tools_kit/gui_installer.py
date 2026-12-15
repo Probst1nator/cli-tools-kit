@@ -4270,8 +4270,10 @@ class InstallerApp:
             if key in self.skill_was:
                 self.skill_was[key] = self._skill_present(tool)
             if key in self.mcp_was:
-                self.mcp_was[key] = bool(mcp_servers.registered_with(
-                    tool.mcp_name, self._targets()[1], tool.mcp_command))
+                var = self.mcp_vars.get(key)
+                self.mcp_was[key] = mcp_servers.box_state(
+                    tool.mcp_name, self._targets()[1], tool.mcp_command,
+                    bool(var is not None and var.get() and install.is_installed(tool)))
         self._update_status_labels()
         if self._sort_col is not None:
             self._update_sort_headers()

@@ -875,3 +875,24 @@ def test_uninstall_all_touches_only_tools_that_are_installed(monkeypatch, capsys
     monkeypatch.setattr(install, "refresh_desktop_database", lambda: None)
     cli.cli_uninstall_all([mine, theirs])
     assert have == {"two": ARGV}
+
+
+def test_a_ticked_foreign_box_counts_as_done_after_an_apply() -> None:
+    target = _servers({"esc": ["/usr/bin/node", "x.js"]})
+    assert mcp_servers.box_state("esc", [target], ARGV, True) is True       # said once
+    assert mcp_servers.box_state("esc", [target], ARGV, False) is False     # unticked: no
+    assert mcp_servers.box_state("other", [target], ARGV, True) is False    # nothing there
+    mcp_servers.record("fake", "esc", ["/usr/bin/node", "x.js"])
+    assert mcp_servers.box_state("esc", [target], ["/usr/bin/node", "x.js"], False) is True
+
+
+def test_the_text_screen_says_foreign_once_per_tick(monkeypatch) -> None:
+    monkeypatch.setattr(gi, "is_installed", lambda t: True)
+    monkeypatch.setattr(gi, "needs_update", lambda t: False)
+    target = _servers({"esc": ["/usr/bin/node", "mine.js"]})
+    row = tui.Row(_tool(), install=True, skill=False, mcp=True)
+    assert [s.kind for s in tui.plan([row], [], set(), [target], {"fake"})] == ["mcp_foreign"]
+    state_ = SimpleNamespace(rows=[row], status={}, mcp_targets=[target])
+    tui._State.refresh_status(state_)       # what the screen does after an Apply
+    assert row.mcp_was is True
+    assert tui.plan([row], [], set(), [target], {"fake"}) == []

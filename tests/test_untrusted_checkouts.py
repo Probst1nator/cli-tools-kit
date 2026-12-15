@@ -792,3 +792,22 @@ def test_apply_picks_a_listed_repo_by_exact_case(listed) -> None:
     assert tui._matches(tools[0], "alpha") and not tui._matches(tools[0], "Alpha")
     assert tui.apply_headless(tools, "ALPHA", "none", targets=[], mcp_targets=[]) == 2
     assert listed.git.calls == []
+
+
+def test_repos_use_the_pinned_directory_to_decide_trust(tmp_path, monkeypatch) -> None:
+    root = tmp_path / "root"
+    (root / "other").mkdir(parents=True)
+    repos = sources._Repos(IDENTITY, root)
+    repos.trusted = {"alpha"}                # alpha was installed from <root>/alpha, not <root>/other
+    pinned = sources.Source(name="alpha", url="https://github.com/acme/alpha.git",
+                            path=str(root / "other"), listed=True, pinned=True)
+    repos.available = {"alpha": pinned}
+    assert not repos.installed("alpha")
+    assert [r.name for r in repos.available_tools()] == ["alpha"]
+    asked: list = []
+    monkeypatch.setattr(repos, "_check_existing", lambda s, d: asked.append(d) or "planted")
+    ok, why = repos.fetch("alpha")
+    assert not ok and "planted" in why and asked == [root / "other"]
+    # Without a pin the name decides, as before.
+    repos.available = {"alpha": dataclasses.replace(pinned, path=None, pinned=False)}
+    assert repos.installed("alpha") and repos.available_tools() == []

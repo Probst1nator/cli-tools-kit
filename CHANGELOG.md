@@ -7,6 +7,15 @@ Stability for what counts as the public surface.
 
 ## [Unreleased]
 
+### Fixed
+- A ticked MCP box for a server the installer did not register says "left as it is"
+  once, not on every later Apply (window and text screen).
+- A listed repo pinned to a directory directly under the root is now judged by that
+  directory when the available list, the install state and the pick check are made.
+
+### Docs
+- README § Sources states when a `path` in `installer.local.toml` is used.
+
 ## [1.8.0] - 2026-12-15
 
 1.7.2 got a changelog section but was never tagged or uploaded to PyPI. Its changes
