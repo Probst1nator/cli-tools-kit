@@ -7,6 +7,17 @@ Stability for what counts as the public surface.
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-15
+
+1.7.2 got a changelog section but was never tagged or uploaded to PyPI. Its changes
+reach PyPI with this release.
+
+### Added
+- The tool list can be sorted by column. In the window a click on a column
+  header sorts by it, a second click reverses the order and a third goes back to
+  the grouped view. On the text screen `o` steps through the columns and `O`
+  reverses the order. Rows with the same value keep A to Z by tool name.
+
 ### Fixed
 - An opencode skill copy that an older version made can be updated and removed
   again after its tool changed. The older version kept the mark under the skill
