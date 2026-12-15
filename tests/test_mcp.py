@@ -16,7 +16,7 @@ from typing import Dict, List
 
 import pytest
 
-from cli_tools_kit import discovery, jsonc, mcp_servers
+from cli_tools_kit import discovery, jsonc, mcp_servers, state
 from cli_tools_kit import gui_installer as gi
 from cli_tools_kit import tui_installer as tui
 from cli_tools_kit.gui_installer import ToolEntry
@@ -621,6 +621,61 @@ def test_an_older_mark_of_another_tool_is_not_taken_over(skill_dirs, tmp_path: P
     ok, out = tui.opencode_target().install(tool)
     assert not ok and (own / "s" / "SKILL.md").read_text().endswith("mine\n")
 
+
+def _old_copy(own: Path, tool, sig: str) -> Path:
+    """A copy and an older-version mark (skill name alone) made with signature *sig*."""
+    marks = Path(tui._opencode_marks_file())
+    marks.parent.mkdir(parents=True, exist_ok=True)
+    marks.write_text(json.dumps({tool.skill_name: sig}))
+    (own / "s").mkdir(parents=True)
+    (own / "s" / "SKILL.md").write_text("---\nname: s\n---\nold\n")
+    return own / "s"
+
+
+def test_an_older_mark_is_taken_over_by_an_unchanged_tool(skill_dirs, tmp_path: Path) -> None:
+    claude, own = skill_dirs
+    tool = _folder_tool(tmp_path, "one")
+    copy = _old_copy(own, tool, tui._tool_signature(tool))
+    assert not tui.opencode_target().stale(tool)
+    assert tui.opencode_target().install(tool)[0]
+    assert tui._opencode_marks() == {tui._mark_key(tool): tui._tool_signature(tool)}
+    assert copy.is_dir()
+
+
+def test_an_older_mark_is_taken_over_by_a_changed_tool_with_a_unique_name(
+        skill_dirs, tmp_path: Path, monkeypatch) -> None:
+    claude, own = skill_dirs
+    tool = _folder_tool(tmp_path, "one")
+    _old_copy(own, tool, "signature-before-the-tool-changed")
+    monkeypatch.setattr(state, "DISCOVERED_TOOLS", [tool, _folder_tool(tmp_path, "two", "t")])
+    target = tui.opencode_target()
+    assert target.stale(tool)                       # the older mark is read, not ignored
+    assert target.install(tool)[0] and not target.stale(tool)
+    assert target.uninstall(tool)[0] and not (own / "s").exists()
+
+
+def test_an_older_mark_is_not_taken_over_by_a_changed_tool_with_a_shared_name(
+        skill_dirs, tmp_path: Path, monkeypatch) -> None:
+    claude, own = skill_dirs
+    one, two = _folder_tool(tmp_path, "one"), _folder_tool(tmp_path, "two")
+    copy = _old_copy(own, one, "signature-before-the-tool-changed")
+    monkeypatch.setattr(state, "DISCOVERED_TOOLS", [one, two])
+    target = tui.opencode_target()
+    for act in (target.install, target.uninstall):
+        ok, out = act(one)
+        assert not ok and "several tools" in out and str(copy) in out
+        assert "by hand" in out and "was not installed by this installer" not in out
+    assert (copy / "SKILL.md").is_file()
+
+
+
+def test_an_older_mark_without_discovery_says_why_it_is_left(skill_dirs, tmp_path: Path) -> None:
+    claude, own = skill_dirs
+    tool = _folder_tool(tmp_path, "one")
+    copy = _old_copy(own, tool, "signature-before-the-tool-changed")
+    ok, out = tui.opencode_target().install(tool)
+    assert not ok and "no tool discovery has run" in out and "several tools" not in out
+    assert (copy / "SKILL.md").is_file()
 
 # --- what the opencode skill target may delete -------------------------------------
 

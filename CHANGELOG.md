@@ -8,6 +8,13 @@ Stability for what counts as the public surface.
 ## [Unreleased]
 
 ### Fixed
+- An opencode skill copy that an older version made can be updated and removed
+  again after its tool changed. The older version kept the mark under the skill
+  name alone, and the current one takes it over only for an unchanged tool, so
+  every changed tool got "was not installed by this installer". The mark is now
+  also taken over when no other discovered tool has that skill name, and the
+  stale check reads it. Where several tools share the name, the message says so
+  and names the folder to delete by hand.
 - The orphan sweep counts a shortcut as orphaned only when the script its
   `Exec=` line names is missing. It used to look for `main.py` or `<dirname>.py`
   in `Path=`, so a working tool that runs another script name lost its

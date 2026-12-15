@@ -127,6 +127,10 @@ CHECK_RECONCILE_SHORTCUTS = True
 # or the other).
 SKILL_TARGETS: Optional[List] = None
 
+# The tools the last discovery found (None before one ran). The opencode skill
+# target reads it to tell whether a skill name belongs to one tool only.
+DISCOVERED_TOOLS: Optional[List] = None
+
 # MCP_TARGETS lists the agent harnesses a tool's MCP server can be registered
 # with (mcp_servers.McpTarget). None = the built-in Claude Code and opencode.
 MCP_TARGETS: Optional[List] = None

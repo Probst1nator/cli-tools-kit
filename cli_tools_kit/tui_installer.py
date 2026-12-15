@@ -185,23 +185,52 @@ def _opencode_mark(tool: ToolEntry, signature: Optional[str]) -> None:
     _write_marks(marks)
 
 
+def _skill_name_is_unique(tool: ToolEntry) -> bool:
+    """Does no other discovered tool of this host advertise this skill name?
+
+    False when discovery has not run, so nothing is adopted on a guess.
+    """
+    found = state.DISCOVERED_TOOLS
+    if found is None:
+        return False
+    here = os.path.realpath(tool.script_path)
+    return all(os.path.realpath(other.script_path) == here
+               for other in found if other.skill_name == tool.skill_name)
+
+
 def _opencode_owned(tool: ToolEntry) -> bool:
     """Did this installer copy the skill of *this* tool?
 
-    An older version kept the mark under the skill name alone. That entry is the
-    signature of the tool that made the copy, so only a tool with that same
-    signature takes it over; any other tool of that skill name does not.
+    An older version kept the mark under the skill name alone, with the
+    signature of the tool that made the copy. This tool takes that mark over
+    when its signature is the same, or when it is the only discovered tool with
+    that skill name. A tool that changed since the copy has another signature,
+    so the name has to be unique. Where several tools share the name, none
+    takes it.
     """
     marks = _opencode_marks()
     if _mark_key(tool) in marks:
         return True
     legacy = marks.get(tool.skill_name)
-    if legacy and legacy == _tool_signature(tool):
+    if legacy is not None and ((legacy and legacy == _tool_signature(tool))
+                               or _skill_name_is_unique(tool)):
         marks[_mark_key(tool)] = legacy
         marks.pop(tool.skill_name, None)
         _write_marks(marks)
         return True
     return False
+
+
+def _not_ours(tool: ToolEntry, own: str, what: str) -> str:
+    """Why the copy at *own* is left alone."""
+    if tool.skill_name in _opencode_marks():
+        why = (f"several tools advertise the skill name '{tool.skill_name}'"
+               if state.DISCOVERED_TOOLS is not None
+               else "no tool discovery has run in this process")
+        return (f"{own} is a copy an older version of the installer made, and "
+                f"{why}, so the installer cannot tell whose it is. Delete the "
+                f"folder by hand to continue")
+    return f"{own} {what}; left as it is"
 
 
 def _tool_signature(tool: ToolEntry) -> str:
@@ -238,7 +267,7 @@ def _opencode_install(tool: ToolEntry) -> Tuple[bool, str]:
         return True, f"opencode reads {shared[0]}"
     # A skill of that name the kit did not copy (one the user wrote) is not replaced.
     if os.path.lexists(own) and not _opencode_owned(tool):
-        return False, f"{own} exists and was not installed by this installer; left as it is"
+        return False, _not_ours(tool, own, "exists and was not installed by this installer")
     # Copy what --install-skill writes to ~/.claude/skills. A copy that was not
     # there before is removed again, so the Claude Code target stays as it was.
     claude_dir = os.path.join(gi.CLAUDE_SKILLS_DIR, tool.skill_name)
@@ -268,7 +297,7 @@ def _opencode_uninstall(tool: ToolEntry) -> Tuple[bool, str]:
     except ValueError as exc:
         return False, str(exc)
     if os.path.lexists(own) and not _opencode_owned(tool):
-        return False, f"{own} was not installed by this installer; left as it is"
+        return False, _not_ours(tool, own, "was not installed by this installer")
     if os.path.islink(own):
         os.unlink(own)
         done = f"removed {own}"
@@ -301,7 +330,11 @@ def _opencode_stale(tool: ToolEntry) -> bool:
     claude = skills.read_installed_skill(tool.skill_name, gi.CLAUDE_SKILLS_DIR)
     if claude is not None:
         return own != claude or tool.skill_status == "stale"
-    return _opencode_marks().get(_mark_key(tool)) != _tool_signature(tool)
+    marks = _opencode_marks()
+    stored = marks.get(_mark_key(tool))
+    if stored is None:
+        stored = marks.get(tool.skill_name)     # a mark an older version wrote
+    return stored != _tool_signature(tool)
 
 
 def opencode_target() -> SkillTarget:

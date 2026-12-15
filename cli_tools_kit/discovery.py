@@ -548,4 +548,5 @@ def discover_tools(run_pre: bool = True) -> List[ToolEntry]:
                 f"{sys.executable} {t.script_path} --install-skill",
                 file=sys.stderr,
             )
+    state.DISCOVERED_TOOLS = list(tools)
     return tools

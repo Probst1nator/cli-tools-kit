@@ -202,7 +202,7 @@ def no_real_harnesses(tmp_path_factory: pytest.TempPathFactory,
     not found; Claude Code's .claude.json is a temp file and `claude` never
     runs. A test that wants a harness patches it back in.
     """
-    from cli_tools_kit import mcp_servers, tui_installer
+    from cli_tools_kit import mcp_servers, state, tui_installer
     xdg = tmp_path_factory.mktemp("xdg")
     monkeypatch.setenv("XDG_CONFIG_HOME", str(xdg))
     monkeypatch.setattr(mcp_servers, "_opencode_exe", lambda: None)
@@ -212,6 +212,7 @@ def no_real_harnesses(tmp_path_factory: pytest.TempPathFactory,
     from cli_tools_kit import sources
     monkeypatch.setattr(sources, "_record_file",
                         lambda identity: xdg / sources.INSTALLED_REPOS_NAME)
+    monkeypatch.setattr(state, "DISCOVERED_TOOLS", None)
     monkeypatch.setattr(tui_installer, "_opencode_marks_file",
                         lambda: str(xdg / tui_installer.OPENCODE_MARKS_NAME))
     monkeypatch.setattr(tui_installer, "_opencode_legacy_marks_file",
