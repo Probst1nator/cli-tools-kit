@@ -1020,11 +1020,13 @@ def split_available(expanded: Sequence[Source], trusted: Collection[str], root=N
     ready: List[Source] = []
     available: List[Source] = []
     for source in expanded:
-        if source.listed and source.path and root is not None and not _pin_in_root(source, root):
+        if source.listed and source.path and root is not None and (
+                not Path(source.path).is_dir() or not _pin_in_root(source, root)):
             if log is not None:
-                log(f"{source.name}: the path {source.path} in installer.local.toml is "
-                    "ignored: a pin counts only for a directory directly under the root "
-                    "that you installed from")
+                why = ("does not exist and is ignored" if not Path(source.path).is_dir()
+                       else "is ignored: a pin counts only for a directory directly under "
+                            "the root that you installed from")
+                log(f"{source.name}: the path {source.path} in installer.local.toml {why}")
             source = dataclasses.replace(source, path=None, pinned=False)
         if source.listed:
             (ready if _is_trusted(source, trusted, root) else available).append(source)

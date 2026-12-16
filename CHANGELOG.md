@@ -48,7 +48,8 @@ reach PyPI with this release.
 - A listed repo that `installer.local.toml` pins to a directory outside the
   root no longer vanishes after you install from it. Such a pin is ignored with
   a message (a pin counts only for a directory directly under the root), and
-  the repo keeps its row.
+  the repo keeps its row. A pin to a directory that does not exist is ignored
+  with its own message, for a listed repo and for an explicit source.
 - An opencode skill that this installer did not make is no longer shown as
   "(update available)", and Apply no longer logs an error for it every time.
 - Sorting the window by the MCP column no longer fails for a tool without a

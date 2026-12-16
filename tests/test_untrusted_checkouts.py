@@ -201,6 +201,20 @@ def test_a_pin_outside_the_root_is_not_trusted_by_its_directory_name(tmp_path) -
     assert available == [dataclasses.replace(source, path=None)] and ready == []
 
 
+def test_a_listed_repo_pinned_to_a_missing_folder_under_the_root_stays_picked(
+        tmp_path) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    gone = root / "bloggen"
+    lines: list = []
+    source = sources.Source(name="BlogGen", path=str(gone), listed=True, pinned=True)
+    # The pick cloned <root>/BlogGen and recorded the repo name, not the pin's folder.
+    ready, available = sources.split_available([source], {"BlogGen"}, root, lines.append)
+    assert [s.path for s in ready] == [None] and available == []
+    assert lines == [f"BlogGen: the path {gone} in installer.local.toml does not exist "
+                     "and is ignored"]
+
+
 def test_a_listed_repo_pinned_outside_the_root_keeps_a_row_after_a_pick(
         tmp_path, monkeypatch, engine_state) -> None:
     other = tmp_path / "elsewhere" / "BlogGen"
