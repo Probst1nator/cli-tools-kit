@@ -845,6 +845,24 @@ def test_a_refused_pin_falls_back_to_the_tracked_path_of_an_explicit_source(tmp_
     assert not (root / "lab").exists()
 
 
+def test_a_pin_to_a_missing_directory_says_so(tmp_path) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    (tmp_path / "lab").mkdir()
+    gone = tmp_path / "gone"
+    (tmp_path / "installer.toml").write_text(
+        '[[source]]\nname = "lab"\npath = "lab"\nurl = "https://example.org/lab.git"\n',
+        encoding="utf-8")
+    (tmp_path / "installer.local.toml").write_text(
+        f'[[source]]\nname = "lab"\npath = "{gone}"\n', encoding="utf-8")
+    lines: list = []
+    ready, _ = sources.split_available(sources.load_sources(tmp_path / "installer.toml"),
+                                       set(), root, lines.append)
+    assert [(s.path, s.pinned) for s in ready] == [(str(tmp_path / "lab"), False)]
+    assert lines == [f"lab: the path {gone} in installer.local.toml does not exist "
+                     "and is ignored"]
+
+
 def test_forget_offers_the_row_again_when_the_pin_is_not_trusted(
         tmp_path, captured, monkeypatch) -> None:
     root, marks = tmp_path / "root", tmp_path / "marks"

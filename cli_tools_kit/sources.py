@@ -1031,9 +1031,10 @@ def split_available(expanded: Sequence[Source], trusted: Collection[str], root=N
         elif (source.pinned and source.path and not _pin_trusted(source, trusted, root)
               and not _pin_passes_checkout_check(source)):
             if log is not None:
-                log(f"{source.name}: the path {source.path} in installer.local.toml is "
-                    "ignored: a pin counts only for a checkout of the source's url "
-                    "or a directory under the root that you installed from")
+                why = ("does not exist and is ignored" if not Path(source.path).is_dir()
+                       else "is ignored: a pin counts only for a checkout of the source's "
+                            "url or a directory under the root that you installed from")
+                log(f"{source.name}: the path {source.path} in installer.local.toml {why}")
             ready.append(dataclasses.replace(source, path=source.tracked_path, pinned=False,
                                              tracked_path=None))
         else:
