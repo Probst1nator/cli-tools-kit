@@ -7,16 +7,7 @@ Stability for what counts as the public surface.
 
 ## [Unreleased]
 
-### Fixed
-- A ticked MCP box for a server the installer did not register says "left as it is"
-  once, not on every later Apply (window and text screen).
-- A listed repo pinned to a directory directly under the root is now judged by that
-  directory when the available list, the install state and the pick check are made.
-
-### Docs
-- README § Sources states when a `path` in `installer.local.toml` is used.
-
-## [1.8.0] - 2026-12-15
+## [1.8.0] - 2026-12-16
 
 1.7.2 got a changelog section but was never tagged or uploaded to PyPI. Its changes
 reach PyPI with this release.
@@ -74,6 +65,17 @@ reach PyPI with this release.
   this installer now logs that it was left as it is, instead of doing nothing.
 - A listed repo whose pin points outside the root no longer takes the pin's
   folder name for pruning and forgetting its record.
+- A ticked MCP box for a server the installer did not register says "left as it is"
+  once, not on every later Apply (window and text screen).
+- A listed repo pinned to a directory directly under the root is now judged by that
+  directory when the available list, the install state and the pick check are made.
+- When the pin rule ignores a local pin for a source in `installer.toml`, the source
+  keeps the `path` given there instead of falling back to `<root>/<name>` or a
+  fresh clone.
+- After a failed pick, a pinned repo that was not picked no longer shows as installed.
+
+### Docs
+- README § Sources states when a `path` in `installer.local.toml` is used.
 
 ### Security
 - Trusting a repo in a subfolder (`org/lab`) no longer trusts its siblings
