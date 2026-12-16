@@ -761,6 +761,21 @@ def test_an_explicit_source_is_used_with_its_own_remote_or_after_an_install(tmp_
         (other / "clawd").resolve()]
 
 
+@git_only
+def test_a_tracked_path_is_used_as_given_and_a_pin_is_checked(tmp_path) -> None:
+    checkout = _checkout(tmp_path / "work" / "clawd", "git@github.com:acme/clawd.git")
+    source = sources.Source(name="clawd", url="https://github.com/acme/clawd.git",
+                            path=str(checkout))
+    lines: list = []
+    assert sources.resolve_sources([source], tmp_path / "root", log=lines.append,
+                                   trusted=set()) == [checkout.resolve()]
+    assert lines == []
+    pinned = dataclasses.replace(source, pinned=True)
+    assert sources.resolve_sources([pinned], tmp_path / "root", log=lines.append,
+                                   trusted=set()) == []
+    assert any("not used" in line for line in lines)
+
+
 # --- D: a picked row is a placeholder, not a tool --------------------------------------
 
 def test_removing_a_picked_placeholder_row_runs_nothing(listed, monkeypatch) -> None:

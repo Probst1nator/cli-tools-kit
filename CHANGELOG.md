@@ -225,6 +225,8 @@ reach PyPI with this release.
   installed from, a directory with the right remote URL but other files, or a
   config swapped between the check and the git run. Keep the root writable by you
   only. Files that sync from other machines are the usual way in.
+- A `path` given for a source in `installer.toml` is used as given again, without the
+  existing-checkout check that a local pin gets.
 
 ## [1.7.2] - 2026-11-08
 

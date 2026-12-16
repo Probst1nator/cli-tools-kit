@@ -824,7 +824,10 @@ def _resolve_one(source: Source, root: Path, refresh: bool, log: Callable,
     """Where one source sits on disk, cloning it if that is the only way."""
     if source.path and Path(source.path).is_dir():
         directory = Path(source.path)
-        why = None if _unchecked(source, trusted) else existing_refusal(source, directory)
+        # Only a path from installer.local.toml is checked. One from the tracked
+        # installer.toml is as given: whoever ships the installer named it.
+        why = (existing_refusal(source, directory)
+               if source.pinned and not _unchecked(source, trusted) else None)
         if why:
             log(f"{source.name}: not used, refused ({why})")
             return None
