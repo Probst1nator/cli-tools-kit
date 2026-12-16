@@ -741,6 +741,37 @@ def test_the_root_fallback_skips_the_folder_of_a_nested_source(tmp_path: Path,
     assert [s.name for s in expanded] == ["lab", "on-disk"]
 
 
+def test_the_root_fallback_skips_the_folder_of_a_url_only_nested_source(
+        tmp_path: Path, monkeypatch, no_gh) -> None:
+    root = tmp_path / "root"
+    _repo(root / "org" / "lab")
+    _repo(root / "org" / "other")
+
+    def boom(request, timeout=None):
+        raise sources.urllib.error.URLError("no route to host")
+
+    monkeypatch.setattr(sources.urllib.request, "urlopen", boom)
+    nested = sources.Source(name="org/lab", url="https://example.org/lab.git")
+    expanded = sources.expand_org_sources(
+        [nested, sources.OrgSource(org="acme")], cache_dir=tmp_path / "cache", root=root,
+        log=lambda line: None, trusted={"org", "org/lab"})
+    assert [s.name for s in expanded] == ["org/lab"]
+
+
+def test_a_listed_repo_whose_folder_holds_a_nested_source_is_skipped(
+        tmp_path: Path, api) -> None:
+    api([_repo_json("org"), _repo_json("kept")])
+    root = tmp_path / "root"
+    _repo(root / "org" / "lab")
+    nested = sources.Source(name="org/lab", url="https://example.org/lab.git")
+    lines: list = []
+    expanded = sources.expand_org_sources(
+        [nested, sources.OrgSource(org="acme")], cache_dir=tmp_path / "cache", root=root,
+        log=lines.append)
+    assert [s.name for s in expanded] == ["org/lab", "kept"]
+    assert any(line.startswith("org: its directory") for line in lines)
+
+
 def test_the_root_fallback_cannot_tell_which_directories_are_the_orgs(
         tmp_path: Path, monkeypatch, no_gh) -> None:
     """Without a listing there is nothing to match names against.

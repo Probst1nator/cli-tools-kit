@@ -598,9 +598,30 @@ def _selected(entry: OrgSource, repos: Sequence[dict]) -> List[dict]:
     return chosen
 
 
+def _holders(explicit: Sequence["Source"], base: Optional[Path]) -> set:
+    """The directories above the explicit sources' checkouts.
+
+    A repo from the org whose directory is one of these (``org`` for a source
+    ``org/lab``) is not offered: installing from ``org/lab`` trusts ``org`` too,
+    and probing ``org`` would walk the other repos beside the source.
+    """
+    holders: set = set()
+    for source in explicit:
+        paths = [source.path, source.tracked_path]
+        if base is not None:
+            paths.append(_target_for(source.name, base))
+        for path in paths:
+            if not path:
+                continue
+            try:
+                holders.update(Path(os.path.expanduser(str(path))).resolve().parents)
+            except (OSError, RuntimeError):
+                continue
+    return holders
+
+
 def _from_root(entry: OrgSource, root, log: Callable,
-               trusted: Optional[Collection[str]] = None,
-               nested: Sequence[str] = ()) -> List[Source]:
+               trusted: Optional[Collection[str]] = None) -> List[Source]:
     """The last fallback: the org's checkouts that are already under the root.
 
     No listing and no cache, so what is on disk is all this run knows about.
@@ -614,18 +635,8 @@ def _from_root(entry: OrgSource, root, log: Callable,
         entries = sorted(item for item in base.iterdir() if item.is_dir())
     except OSError:
         entries = []
-    # A directory that holds an explicit source (org/lab) is not a repo of the
-    # org: offering it would walk that source's siblings (org/other) too.
-    holders = set()
-    for path in nested:
-        try:
-            holders.update(Path(os.path.expanduser(str(path))).resolve().parents)
-        except (OSError, RuntimeError):
-            continue
     for item in entries:
         if trusted is not None and item.name not in trusted:
-            continue
-        if item.resolve() in holders:
             continue
         if entry.include:
             if item.name not in entry.include:
@@ -700,8 +711,8 @@ def expand_org_sources(sources: Sequence, *, refresh: bool = False, cache_dir,
     last fallback offers those directories and no others.
     """
     explicit = {source.name for source in sources if isinstance(source, Source)}
-    nested = [path for source in sources if isinstance(source, Source)
-              for path in (source.path, source.tracked_path) if path]
+    base = Path(os.path.expanduser(str(root))) if root is not None else None
+    holders = _holders([source for source in sources if isinstance(source, Source)], base)
     expanded: List[Source] = []
     for source in sources:
         if isinstance(source, Source):
@@ -712,7 +723,7 @@ def expand_org_sources(sources: Sequence, *, refresh: bool = False, cache_dir,
         listing = _org_listing(source, refresh=refresh, clone=clone,
                                cache_dir=cache_dir, log=log)
         if listing is None:
-            derived = (_from_root(source, root, log, trusted, nested)
+            derived = (_from_root(source, root, log, trusted)
                        if root is not None else [])
         else:
             repos, provenance = listing
@@ -732,6 +743,12 @@ def expand_org_sources(sources: Sequence, *, refresh: bool = False, cache_dir,
                    for candidate in derived]
         for candidate in derived:
             if candidate.name in explicit:
+                continue
+            target = (Path(os.path.expanduser(candidate.path)) if candidate.path
+                      else _target_for(candidate.name, base) if base is not None else None)
+            if target is not None and target.resolve() in holders:
+                log(f"{candidate.name}: its directory {target} holds a source from "
+                    f"installer.toml, skipped")
                 continue
             url = candidate.url
             if url is not None and not str(url).lower().startswith("https://"):
