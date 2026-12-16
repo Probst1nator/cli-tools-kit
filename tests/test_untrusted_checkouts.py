@@ -251,6 +251,21 @@ def test_trusting_a_nested_repo_does_not_trust_its_sibling(tmp_path, monkeypatch
     assert sources._unchecked(sources.Source(name="org", url="https://x/o.git"), {"org"})
 
 
+def test_trusting_a_nested_source_does_not_trust_the_folder_above_it(
+        tmp_path, monkeypatch, engine_state) -> None:
+    real = tmp_path / "real"
+    marks = tmp_path / "marks"
+    marks.mkdir()
+    script = _tool(real / "org", "lab", marks)
+    monkeypatch.setattr(state, "IDENTITY", IDENTITY)
+    monkeypatch.setattr(state, "ALIASES_FILE", IDENTITY.aliases_path)
+    _alias(None, script, "lab")
+    lab = sources.Source(name="org/lab", url="https://github.com/o/lab.git")
+    boundaries = sources.repo_boundaries([lab], real)
+    trusted = sources.installed_repos(real, IDENTITY, boundaries)
+    assert "org/lab" in trusted and "org" not in trusted
+
+
 def test_forgetting_a_pick_removes_its_path_from_the_discovery_roots(listed) -> None:
     repos = state.REPOS
     path = str(listed.root / "alpha")

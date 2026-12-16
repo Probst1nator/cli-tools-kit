@@ -79,7 +79,8 @@ reach PyPI with this release.
 - A repo from the org listing or from the fallback to the directories under the root is
   no longer offered when its directory holds a source from `installer.toml` (`org/` for
   `org/lab`, with or without a `path`), so the tools of its other subdirectories are
-  not probed.
+  not probed. This also holds for a listed repo whose pin in `installer.local.toml` is
+  dropped. A pin there does not count as holding a source, since it may be dropped later.
 - A pin to a deleted directory under the root falls back to the `path` from
   `installer.toml` even when you installed from that directory before.
 
@@ -90,6 +91,8 @@ reach PyPI with this release.
 - Trusting a repo in a subfolder (`org/lab`) no longer trusts its siblings
   (`org/other`). The installer used to remember only the first folder name, so
   a directory planted next to it skipped the checks for an existing checkout.
+- Installing from a source in a subfolder (`org/lab`) no longer trusts the folder
+  above it (`org`), so that folder is not probed as a repo of its own.
   An older record with the first folder name still works for a top-level repo.
 - A repo from an org listing is no longer cloned and run when the installer
   starts. Every start (`--list`, `--check`, the window) used to clone every

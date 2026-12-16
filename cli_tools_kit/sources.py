@@ -598,26 +598,73 @@ def _selected(entry: OrgSource, repos: Sequence[dict]) -> List[dict]:
     return chosen
 
 
+def _source_dirs(source: "Source", base: Optional[Path], pins: bool) -> List[Path]:
+    """The directories an explicit source can be resolved to, resolved.
+
+    Its tracked ``path`` and ``<root>/<name>``; with ``pins``, also a path from
+    ``installer.local.toml``, which :func:`split_available` may still drop.
+    """
+    paths = [source.tracked_path if source.pinned else source.path]
+    if pins and source.pinned:
+        paths.append(source.path)
+    if base is not None:
+        paths.append(_target_for(source.name, base))
+    found = []
+    for path in paths:
+        if not path:
+            continue
+        try:
+            found.append(Path(os.path.expanduser(str(path))).resolve())
+        except (OSError, RuntimeError):
+            continue
+    return found
+
+
 def _holders(explicit: Sequence["Source"], base: Optional[Path]) -> set:
     """The directories above the explicit sources' checkouts.
 
     A repo from the org whose directory is one of these (``org`` for a source
-    ``org/lab``) is not offered: installing from ``org/lab`` trusts ``org`` too,
-    and probing ``org`` would walk the other repos beside the source.
+    ``org/lab``) is not offered: probing ``org`` would walk the other repos
+    beside the source. A pin does not count: it may be dropped later.
     """
     holders: set = set()
     for source in explicit:
-        paths = [source.path, source.tracked_path]
-        if base is not None:
-            paths.append(_target_for(source.name, base))
-        for path in paths:
-            if not path:
-                continue
-            try:
-                holders.update(Path(os.path.expanduser(str(path))).resolve().parents)
-            except (OSError, RuntimeError):
-                continue
+        for path in _source_dirs(source, base, pins=False):
+            holders.update(path.parents)
     return holders
+
+
+def repo_boundaries(sources: Sequence, root) -> List[Path]:
+    """The checkout directories of the explicit sources, for :func:`installed_repos`.
+
+    Pins count here: a boundary only takes trust away from the directories above it.
+    """
+    base = Path(os.path.expanduser(str(root)))
+    return [path for source in sources if isinstance(source, Source)
+            for path in _source_dirs(source, base, pins=True)]
+
+
+def _held(candidate: "Source", base: Optional[Path], holders: set) -> Optional[Path]:
+    """The directory of ``candidate`` that holds an explicit source, or None.
+
+    Checks the pin and, when :func:`split_available` would drop the pin of a
+    listed repo, the ``<root>/<name>`` it falls back to.
+    """
+    targets = []
+    if candidate.path:
+        targets.append(Path(os.path.expanduser(candidate.path)))
+    if base is not None and (not candidate.path or not Path(candidate.path).is_dir()
+                             or not _pin_in_root(candidate, base)):
+        fallback = _target_for(candidate.name, base)
+        if fallback is not None:
+            targets.append(fallback)
+    for target in targets:
+        try:
+            if target.resolve() in holders:
+                return target
+        except (OSError, RuntimeError):
+            continue
+    return None
 
 
 def _from_root(entry: OrgSource, root, log: Callable,
@@ -744,10 +791,9 @@ def expand_org_sources(sources: Sequence, *, refresh: bool = False, cache_dir,
         for candidate in derived:
             if candidate.name in explicit:
                 continue
-            target = (Path(os.path.expanduser(candidate.path)) if candidate.path
-                      else _target_for(candidate.name, base) if base is not None else None)
-            if target is not None and target.resolve() in holders:
-                log(f"{candidate.name}: its directory {target} holds a source from "
+            held = _held(candidate, base, holders)
+            if held is not None:
+                log(f"{candidate.name}: its directory {held} holds a source from "
                     f"installer.toml, skipped")
                 continue
             url = candidate.url
@@ -965,27 +1011,39 @@ def resolve_sources(sources: Sequence[Source], root, refresh: bool = False,
 
 # --- which repos the user has installed from -----------------------------------
 
-def installed_repos(root, identity=None) -> set:
+def installed_repos(root, identity=None, boundaries: Sequence = ()) -> set:
     """Names of the directories directly under ``root`` that an installed
     shortcut or alias of this installer runs a script from.
 
     Read from the host's shortcut and alias files, never by running a tool.
     This is the installer's idea of "a repo the user has installed": a clone
-    nobody installed from is only a directory.
+    nobody installed from is only a directory. ``boundaries`` are checkout
+    directories known to be repos (:func:`repo_boundaries`): a script inside
+    one trusts that directory and the ones below it, not the ones above
+    (``org/lab``, not ``org``).
     """
     from . import sweep  # noqa: PLC0415 — keeps the import graph flat
     # Both sides resolved, so a symlinked root still counts its installs.
     base = Path(os.path.expanduser(str(root))).resolve()
+    inner = []
+    for boundary in boundaries:
+        try:
+            inner.append(Path(boundary).resolve().relative_to(base).parts)
+        except (ValueError, OSError, RuntimeError):
+            continue
     names = set()
     for script in sweep.installed_scripts(identity):
         try:
             relative = Path(script).resolve().relative_to(base)
         except (ValueError, OSError, RuntimeError):
             continue
-        if len(relative.parts) > 1:
-            # Every directory prefix: a/b trusts a/b, never its sibling a/c.
-            for end in range(1, len(relative.parts)):
-                names.add("/".join(relative.parts[:end]))
+        parts = relative.parts
+        if len(parts) > 1:
+            start = max([len(b) for b in inner if 0 < len(b) < len(parts)
+                         and parts[:len(b)] == b] or [1])
+            # Every directory prefix from the repo down: a/b trusts a/b, never its sibling a/c.
+            for end in range(start, len(parts)):
+                names.add("/".join(parts[:end]))
     return names
 
 
@@ -1122,9 +1180,11 @@ class _Repos:
         self.roots: List[str] = []      # the engine's discovery roots, filled in place
         self.dirs: dict = {}            # source name -> directory name under the root
         self.fetched: dict = {}         # repo name -> its directory, picked this session
+        self.boundaries: List[Path] = []  # checkouts of the explicit sources
 
     def refresh_trust(self) -> None:
-        self.trusted = installed_repos(self.root, self.identity) | _read_record(self.identity)
+        self.trusted = (installed_repos(self.root, self.identity, self.boundaries)
+                        | _read_record(self.identity))
 
     def forget(self, name: str, source: Optional[Source] = None) -> None:
         """Undo a pick that installed nothing: drop the record and offer the row again."""
@@ -1442,6 +1502,7 @@ def run_installer(config_path, argv=None, default_root_name: str = "tools", **ru
     quiet = lambda *_: None  # noqa: E731
     pullable: List[Tuple[str, str]] = []
     repos = _Repos(identity, root)
+    repos.boundaries = repo_boundaries(sources, root)
     said: set = set()
 
     def resolve(refresh: bool, clone: bool, log: Callable):

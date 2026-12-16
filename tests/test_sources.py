@@ -772,6 +772,33 @@ def test_a_listed_repo_whose_folder_holds_a_nested_source_is_skipped(
     assert any(line.startswith("org: its directory") for line in lines)
 
 
+
+def test_a_listed_repo_pinned_to_a_missing_folder_is_checked_at_its_fallback(
+        tmp_path: Path, api) -> None:
+    api([_repo_json("org"), _repo_json("kept")])
+    root = tmp_path / "root"
+    _repo(root / "org" / "lab")
+    nested = sources.Source(name="org/lab", url="https://example.org/lab.git")
+    org = sources.OrgSource(org="acme", pins=(("org", str(tmp_path / "gone")),))
+    lines: list = []
+    expanded = sources.expand_org_sources(
+        [nested, org], cache_dir=tmp_path / "cache", root=root, log=lines.append)
+    assert [s.name for s in expanded] == ["org/lab", "kept"]
+    assert any(line.startswith("org: its directory") for line in lines)
+
+
+def test_a_local_pin_that_may_be_dropped_hides_no_listed_repo(
+        tmp_path: Path, api) -> None:
+    api([_repo_json("foo")])
+    root = tmp_path / "root"
+    _repo(root / "foo" / "sub")
+    pinned = sources.Source(name="tool", url="https://example.org/tool.git",
+                            path=str(root / "foo" / "sub"), pinned=True)
+    expanded = sources.expand_org_sources(
+        [pinned, sources.OrgSource(org="acme")], cache_dir=tmp_path / "cache", root=root,
+        log=lambda line: None)
+    assert [s.name for s in expanded] == ["tool", "foo"]
+
 def test_the_root_fallback_cannot_tell_which_directories_are_the_orgs(
         tmp_path: Path, monkeypatch, no_gh) -> None:
     """Without a listing there is nothing to match names against.
