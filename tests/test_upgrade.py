@@ -99,6 +99,23 @@ def test_only_an_offline_start_is_retried(remote, tmp_path, monkeypatch) -> None
     assert upgrade._cache_path().exists()
 
 
+def test_a_refused_checkout_does_not_make_an_offline_start_count(remote, tmp_path,
+                                                                 monkeypatch) -> None:
+    clone, _ = remote
+    other = tmp_path / "other"
+    _git(tmp_path, "clone", "-q", str(clone), str(other))
+    state.UPGRADE_REPOS = [("tools", str(clone)), ("other", str(other))]
+    monkeypatch.setattr(upgrade, "config_refusal",
+                        lambda path: "core.sshCommand" if Path(path).name == "other" else None)
+    monkeypatch.setattr(upgrade, "fetch", lambda path: False)
+    upgrade.check(now=T)
+    assert not upgrade._cache_path().exists()
+    # With every checkout refused there is nothing to fetch, so the day counts.
+    monkeypatch.setattr(upgrade, "config_refusal", lambda path: "core.sshCommand")
+    upgrade.check(now=T)
+    assert upgrade._cache_path().exists()
+
+
 def test_the_installer_checkout_is_checked_and_its_tools_reinstalled(
         remote, monkeypatch: pytest.MonkeyPatch) -> None:
     clone, push = remote

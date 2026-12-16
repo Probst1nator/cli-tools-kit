@@ -220,7 +220,9 @@ reach PyPI with this release.
   run; a repo outside the root or one that was not probed is kept. A tool whose
   skill is installed through any configured skill target counts as installed.
 - The upgrade check prints one line to stderr when it skips a checkout whose
-  `.git/config` was refused (`upgrade.REFUSED` holds the reasons).
+  `.git/config` was refused (`upgrade.REFUSED` holds the reasons), once per reason
+  in each run. A refused checkout does not count as a successful fetch, so an
+  offline start is still retried at the next one.
 
 - What these checks do not cover. They stop a planted `.git/config` from running
   a command and stop a repo you did not pick from being probed. Whoever can write

@@ -277,17 +277,19 @@ def check(force: bool = False, now: Optional[float] = None) -> List[Item]:
     cache = _load_cache()
     online = force or now - float(cache.get("checked", 0)) >= CHECK_INTERVAL
     repos = _repos()
-    network_ok = not repos   # with repos, at least one fetch has to succeed
+    network_ok = False   # set by a fetch that worked, or when there is nothing to fetch
+    fetchable = 0
     items: List[Item] = []
 
     for kind, name, path in repos:
         why = config_refusal(path)
         if why:
-            if REFUSED.get(str(path)) != why:   # once per reason, not at every start
+            # Once per reason in this process; the next start prints it again.
+            if REFUSED.get(str(path)) != why:
                 print(f"upgrade check: {name} not checked ({why})", file=sys.stderr)
             REFUSED[str(path)] = why
-            network_ok = True   # nothing to retry: the checkout is refused, not offline
-            continue
+            continue   # a refused checkout says nothing about the network
+        fetchable += 1
         if online and fetch(path):
             network_ok = True
         count = behind(path)
@@ -295,6 +297,8 @@ def check(force: bool = False, now: Optional[float] = None) -> List[Item]:
             items.append(Item(kind, name, str(path),
                               f"{count} commit{'' if count == 1 else 's'}",
                               repo_changes(path)))
+    if not fetchable:
+        network_ok = True   # no repo to fetch: only the kit lookup below can say offline
 
     if kit_blocker() is None:
         cached = cache.get("kit") if cache.get("kit_python") == sys.executable else None
