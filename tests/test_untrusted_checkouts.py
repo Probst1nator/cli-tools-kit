@@ -811,3 +811,40 @@ def test_repos_use_the_pinned_directory_to_decide_trust(tmp_path, monkeypatch) -
     # Without a pin the name decides, as before.
     repos.available = {"alpha": dataclasses.replace(pinned, path=None, pinned=False)}
     assert repos.installed("alpha") and repos.available_tools() == []
+
+
+def test_a_refused_pin_falls_back_to_the_tracked_path_of_an_explicit_source(tmp_path) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    (tmp_path / "lab").mkdir()
+    planted = tmp_path / "planted"
+    planted.mkdir()
+    (tmp_path / "installer.toml").write_text(
+        '[[source]]\nname = "lab"\npath = "lab"\n', encoding="utf-8")
+    (tmp_path / "installer.local.toml").write_text(
+        f'[[source]]\nname = "lab"\npath = "{planted}"\n', encoding="utf-8")
+    loaded = sources.load_sources(tmp_path / "installer.toml")
+    assert loaded[0].path == str(planted) and loaded[0].tracked_path == str(tmp_path / "lab")
+    ready, _ = sources.split_available(loaded, set(), root, lambda *_: None)
+    assert [(s.path, s.pinned) for s in ready] == [(str(tmp_path / "lab"), False)]
+    assert not (root / "lab").exists()
+
+
+def test_forget_offers_the_row_again_when_the_pin_is_not_trusted(
+        tmp_path, captured, monkeypatch) -> None:
+    root, marks = tmp_path / "root", tmp_path / "marks"
+    marks.mkdir()
+    _alias(tmp_path, _tool(root, "alpha", marks), "alpha")     # <root>/alpha is an installed tool
+    other = root / "other"                                       # the pin points at another directory
+    other.mkdir()
+    repos = sources._Repos(IDENTITY, root)
+    repos.refresh_trust()
+    pinned = sources.Source(name="alpha", url="https://github.com/acme/alpha.git",
+                            path=str(other), listed=True, pinned=True)
+    repos.available = {"alpha": pinned}
+    monkeypatch.setattr(repos, "_check_existing", lambda s, d: None)
+    monkeypatch.setattr(sources, "resolve_sources", lambda *a, **k: [other])
+    assert repos.fetch("alpha") == (True, str(other))
+    repos.forget("alpha", pinned)
+    assert repos.available == {"alpha": pinned}
+    assert not repos.installed("alpha")

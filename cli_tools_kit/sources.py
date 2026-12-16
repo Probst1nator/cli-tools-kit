@@ -220,6 +220,9 @@ class Source:
     # True when ``path`` came from ``installer.local.toml``, a file that syncs
     # between hosts and so is not the user's word (see :func:`_pin_trusted`).
     pinned: bool = False
+    # The ``path`` the tracked installer.toml gave, kept when a pin from
+    # ``installer.local.toml`` replaces ``path``. A refused pin falls back to it.
+    tracked_path: Optional[str] = None
 
     def _replace_path(self, path: Optional[str]) -> "Source":
         return dataclasses.replace(self, path=path, pinned=self.pinned or path != self.path)
@@ -442,8 +445,10 @@ def load_sources(config_path, local_path=None, log: Callable = print) -> List:
         raw = override or entry.get("path")
         base = local_path.parent if override else config_path.parent
         path = _absolute(base, raw) if raw else None
+        tracked = (_absolute(config_path.parent, entry["path"])
+                   if override and entry.get("path") else None)
         sources.append(Source(name=name, url=entry.get("url"), path=path,
-                              pinned=bool(override)))
+                              pinned=bool(override), tracked_path=tracked))
     return sources
 
 
@@ -1014,7 +1019,8 @@ def split_available(expanded: Sequence[Source], trusted: Collection[str], root=N
                 log(f"{source.name}: the path {source.path} in installer.local.toml is "
                     "ignored: a pin counts only for a directory directly under the root "
                     "that you installed from")
-            ready.append(dataclasses.replace(source, path=None, pinned=False))
+            ready.append(dataclasses.replace(source, path=source.tracked_path, pinned=False,
+                                             tracked_path=None))
         else:
             ready.append(source)
     return ready, available
@@ -1078,7 +1084,7 @@ class _Repos:
             self.roots.remove(path)
         _write_record(self.identity, _read_record(self.identity) - marks, lambda *_: None)
         self.refresh_trust()
-        if source is not None and name not in self.trusted:
+        if source is not None and not _is_trusted(source, self.trusted, self.root):
             self.available[name] = source
 
     def installed(self, name: str) -> bool:
