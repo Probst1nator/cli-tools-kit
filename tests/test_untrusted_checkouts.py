@@ -863,3 +863,58 @@ def test_forget_offers_the_row_again_when_the_pin_is_not_trusted(
     repos.forget("alpha", pinned)
     assert repos.available == {"alpha": pinned}
     assert not repos.installed("alpha")
+
+
+# --- E: a pin that is a checkout of the source is honoured wherever it lies ----------
+
+def _pinned_explicit(tmp_path: Path, name: str = "lab", pin_name: str = "lab-tools"):
+    url = "https://github.com/acme/lab.git"
+    root = tmp_path / "root"
+    root.mkdir()
+    source = sources.Source(name=name, url=url, path=str(tmp_path / "work" / pin_name),
+                            pinned=True)
+    return url, root, source
+
+
+@git_only
+def test_a_pin_outside_the_root_that_is_a_checkout_of_the_source_is_used(tmp_path) -> None:
+    url, root, source = _pinned_explicit(tmp_path)
+    checkout = _checkout(tmp_path / "work" / "lab-tools", url)
+    lines: list = []
+    ready, available = sources.split_available([source], set(), root, lines.append)
+    assert ready == [source] and available == [] and lines == []
+    resolved = sources.resolve_sources([source], root, log=lines.append, trusted=set(),
+                                       clone=False)
+    assert resolved == [checkout.resolve()]
+    assert not (root / "lab").exists() and lines == []
+
+
+@git_only
+@pytest.mark.parametrize("remote", ["https://github.com/evil/lab.git",
+                                    "git@github.com:acme/lab.git"])
+def test_a_pin_to_a_checkout_of_another_remote_is_dropped(tmp_path, remote) -> None:
+    url, root, source = _pinned_explicit(tmp_path)
+    _checkout(tmp_path / "work" / "lab-tools", remote)
+    lines: list = []
+    ready, _ = sources.split_available([source], set(), root, lines.append)
+    assert [(s.path, s.pinned) for s in ready] == [(None, False)]
+    assert any("ignored" in line for line in lines)
+    assert sources.resolve_sources(ready, root, log=lambda *_: None, trusted=set(),
+                                   clone=False) == []
+
+
+@git_only
+def test_a_pin_under_the_root_trusted_by_its_folder_is_not_checked_again(tmp_path) -> None:
+    url = "https://github.com/acme/lab.git"
+    root = tmp_path / "root"
+    checkout = _checkout(root / "lab-tools", url)
+    with open(checkout / ".git" / "config", "a", encoding="utf-8") as handle:
+        handle.write("[core]\n\tsshCommand = true\n")     # off the allow list
+    source = sources.Source(name="acme/lab", url=url, path=str(checkout), pinned=True)
+    assert sources.existing_refusal(source, checkout) is not None
+    lines: list = []
+    ready, _ = sources.split_available([source], {"lab-tools"}, root, lines.append)
+    assert ready == [source] and lines == []
+    assert sources.resolve_sources([source], root, log=lines.append, trusted={"lab-tools"},
+                                   clone=False) == [checkout.resolve()]
+    assert lines == []

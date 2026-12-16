@@ -510,18 +510,19 @@ name = "acme/lab"
 path = "/home/me/checkouts/lab-tools"
 ```
 
-A `path` from the local file is used only when it points to a directory directly
-under the root and you have installed from that directory. The kit checks the
-directory's own name, not the source's `name`. "Installed from" means one of two
-things: an installed shortcut or alias of this installer runs a script from that
-directory, or the directory is a repo you picked from an org listing (the
-installer records the pick). A pin outside the root, deeper than one level under
-it, or in a directory you have not installed from is ignored. The kit logs one
-line and resolves the source as if there were no pin. The local file can sync
-between machines, so the kit does not take a path from it on faith. In the
-example, the pin takes effect once a shortcut or alias runs a script from
-`/home/me/checkouts/lab-tools`. For a listed repo, a pin outside the root is
-ignored in every case.
+A `path` from the local file is used in one of two cases. First, it points to a
+directory directly under the root and you have installed from that directory.
+The kit checks the directory's own name, not the source's `name`. "Installed
+from" means one of two things: an installed shortcut or alias of this installer
+runs a script from that directory, or the directory is a repo you picked from an
+org listing (the installer records the pick). Second, the source has a `url`
+and the directory is a git checkout whose `remote.origin.url` is that `url` and
+whose `.git/config` passes the kit's allow list. That directory can lie anywhere.
+Any other pin is ignored: the kit logs one line and uses the tracked `path`,
+else `<root>/<name>`. The local file can sync between machines, so the kit does
+not take a path from it on faith. In the example, the pin takes effect when
+`/home/me/checkouts/lab-tools` is a clone of the source's `url`. For a listed
+repo, a pin outside the root is ignored in every case.
 
 A source resolves in this order: the path from the local file, if the rule above
 lets it through, then the `path` from the tracked file, then an existing

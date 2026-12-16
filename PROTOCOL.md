@@ -535,8 +535,9 @@ the details.
 An existing `<root>/<name>` of an explicit source with a `url` is probed only
 after the user has installed from it, or when its `.git/config` passes the key
 allow list and its remote is that `url`. A `path` in `installer.local.toml` is
-honoured only for a directory directly under the root that the user installed
-from. What this does not cover: whoever can write files under the root can still
+honoured only for a directory that the user installed from, directly under the
+root, or, for a source with a `url`, for any git checkout whose remote is that
+`url` and whose config passes the allow list. What this does not cover: whoever can write files under the root can still
 run code (a planted tool file, a directory with the right remote but other
 files, a config swapped while git runs). Keep the root writable only by the
 user.
@@ -552,7 +553,8 @@ name is ignored.
 
 Resolution order for one source, first hit wins:
 
-1. `path` from `installer.local.toml`, if that directory exists.
+1. `path` from `installer.local.toml`, if that directory exists and the pin
+   rule above lets it through.
 2. `path` from `installer.toml`, if that directory exists.
 3. `<root>/<name>`, if that directory exists.
 4. A full clone of `url` into `<root>/<name>`.

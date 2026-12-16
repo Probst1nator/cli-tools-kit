@@ -160,9 +160,12 @@ reach PyPI with this release.
   makes the repo trusted: a pinned directory counts as installed from only when
   it sits directly under the root and its own name is one the user installed
   from. The source's name does not count, so a pin to a planted directory under
-  a trusted name no longer makes it ready. For an explicit `[[source]]` a pin
-  that fails this rule is dropped with a line on stderr and the source resolves
-  as if it had no pin. A wrapper can mark a local directory it offers with
+  a trusted name no longer makes it ready. For an explicit `[[source]]` with a
+  `url` a pin also counts when the directory passes the checkout check below
+  (its remote is the source's `url`, its config is on the allow list), wherever
+  it lies, so a checkout already on the machine is used instead of being cloned.
+  Any other pin is dropped with a line on stderr, and the source uses its
+  tracked `path`, else `<root>/<name>`. A wrapper can mark a local directory it offers with
   `Source(listed=True)` to get the same treatment. New: `Source.pinned`.
 - A directory that already sits at `<root>/<name>` (or at the pin) for an explicit
   `[[source]]` with a `url` is used only when the user has installed from that

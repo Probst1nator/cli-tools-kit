@@ -824,10 +824,12 @@ def _resolve_one(source: Source, root: Path, refresh: bool, log: Callable,
     """Where one source sits on disk, cloning it if that is the only way."""
     if source.path and Path(source.path).is_dir():
         directory = Path(source.path)
-        # Only a path from installer.local.toml is checked. One from the tracked
-        # installer.toml is as given: whoever ships the installer named it.
+        # Only a path from installer.local.toml is checked, and not when the
+        # directory itself was installed from (see _pin_trusted). One from the
+        # tracked installer.toml is as given: whoever ships the installer named it.
         why = (existing_refusal(source, directory)
-               if source.pinned and not _unchecked(source, trusted) else None)
+               if (source.pinned and trusted is not None and not source.listed
+                   and source.url and not _pin_trusted(source, trusted, root)) else None)
         if why:
             log(f"{source.name}: not used, refused ({why})")
             return None
@@ -973,6 +975,13 @@ def _pin_trusted(source: Source, trusted: Collection[str], root=None) -> bool:
         return False
 
 
+def _pin_passes_checkout_check(source: Source) -> bool:
+    """Whether the pin of an explicit source is a checkout of that source, wherever it lies."""
+    if not source.url or not source.path or not Path(source.path).is_dir():
+        return False
+    return existing_refusal(source, Path(source.path)) is None
+
+
 def _pin_in_root(source: Source, root) -> bool:
     """Whether ``source.path`` resolves to a directory directly under ``root``."""
     try:
@@ -1002,8 +1011,10 @@ def split_available(expanded: Sequence[Source], trusted: Collection[str], root=N
     neither cloned nor run. It is *ready* only when it is in ``trusted`` (see
     :func:`_is_trusted`). A source from a config file (an explicit ``[[source]]``)
     is ready: whoever ships the installer named it. Its ``path`` from
-    ``installer.local.toml`` is honoured only under the same rule as for a listed
-    repo; otherwise the pin is dropped and ``log`` says so. A wrapper can mark
+    ``installer.local.toml`` is honoured when the directory is one the user
+    installed from (see :func:`_pin_trusted`), or, for a source with a ``url``,
+    when it passes :func:`existing_refusal`; otherwise the pin is dropped and
+    ``log`` says so. A wrapper can mark
     a local directory ``listed=True`` to get the same treatment for it.
     """
     ready: List[Source] = []
@@ -1017,11 +1028,12 @@ def split_available(expanded: Sequence[Source], trusted: Collection[str], root=N
             source = dataclasses.replace(source, path=None, pinned=False)
         if source.listed:
             (ready if _is_trusted(source, trusted, root) else available).append(source)
-        elif source.pinned and source.path and not _pin_trusted(source, trusted, root):
+        elif (source.pinned and source.path and not _pin_trusted(source, trusted, root)
+              and not _pin_passes_checkout_check(source)):
             if log is not None:
                 log(f"{source.name}: the path {source.path} in installer.local.toml is "
-                    "ignored: a pin counts only for a directory directly under the root "
-                    "that you installed from")
+                    "ignored: a pin counts only for a checkout of the source's url "
+                    "or a directory under the root that you installed from")
             ready.append(dataclasses.replace(source, path=source.tracked_path, pinned=False,
                                              tracked_path=None))
         else:
