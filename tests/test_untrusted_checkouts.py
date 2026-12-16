@@ -859,6 +859,19 @@ def test_a_refused_pin_falls_back_to_the_tracked_path_of_an_explicit_source(tmp_
     assert not (root / "lab").exists()
 
 
+def test_a_trusted_pin_to_a_missing_directory_falls_back_to_the_tracked_path(
+        tmp_path) -> None:
+    root = tmp_path / "root"
+    root.mkdir()
+    (tmp_path / "lab").mkdir()
+    source = sources.Source(name="lab", path=str(root / "lab"), pinned=True,
+                            tracked_path=str(tmp_path / "lab"))
+    lines: list = []
+    ready, _ = sources.split_available([source], {"lab"}, root, lines.append)
+    assert [(s.path, s.pinned) for s in ready] == [(str(tmp_path / "lab"), False)]
+    assert lines and "does not exist" in lines[0]
+
+
 def test_a_pin_to_a_missing_directory_says_so(tmp_path) -> None:
     root = tmp_path / "root"
     root.mkdir()

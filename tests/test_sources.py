@@ -723,6 +723,24 @@ def test_no_cache_and_no_network_falls_back_to_the_root(tmp_path: Path,
     assert any("no listing and no cache" in line for line in lines)
 
 
+def test_the_root_fallback_skips_the_folder_of_a_nested_source(tmp_path: Path,
+                                                               monkeypatch, no_gh) -> None:
+    root = tmp_path / "root"
+    _repo(root / "org" / "lab")
+    _repo(root / "org" / "other")
+    _repo(root / "on-disk")
+
+    def boom(request, timeout=None):
+        raise sources.urllib.error.URLError("no route to host")
+
+    monkeypatch.setattr(sources.urllib.request, "urlopen", boom)
+    nested = sources.Source(name="lab", path=str(root / "org" / "lab"))
+    expanded = sources.expand_org_sources(
+        [nested, sources.OrgSource(org="acme")], cache_dir=tmp_path / "cache", root=root,
+        log=lambda line: None, trusted={"org", "org/lab", "on-disk"})
+    assert [s.name for s in expanded] == ["lab", "on-disk"]
+
+
 def test_the_root_fallback_cannot_tell_which_directories_are_the_orgs(
         tmp_path: Path, monkeypatch, no_gh) -> None:
     """Without a listing there is nothing to match names against.

@@ -332,8 +332,12 @@ def prune_repos(tools) -> None:
         if tool.mcp_name:
             try:
                 from . import mcp_servers  # noqa: PLC0415
-                return bool(mcp_servers.registered_with(
-                    tool.mcp_name, mcp_servers.targets(), tool.mcp_command))
+                # registered() directly: registered_with turns a read error into "none".
+                for target in mcp_servers.targets():
+                    have = target.registered().get(tool.mcp_name)
+                    if have is not None and mcp_servers.is_ours(
+                            target.key, tool.mcp_name, have, tool.mcp_command):
+                        return True
             except Exception:  # an unreadable config counts as in use
                 return True
         return False

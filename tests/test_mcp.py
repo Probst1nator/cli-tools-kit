@@ -862,6 +862,22 @@ def test_removal_of_only_a_skill_or_server_prunes_the_repo(monkeypatch) -> None:
         assert bool(pruned) is hit
 
 
+def test_an_unreadable_harness_config_keeps_the_repo(monkeypatch) -> None:
+    from cli_tools_kit import install
+
+    def unreadable():
+        raise mcp_servers.McpError("cannot read the config")
+
+    seen: list = []
+    monkeypatch.setattr(state, "REPOS", SimpleNamespace(
+        prune=lambda tools, in_use: seen.extend(in_use(t) for t in tools)))
+    monkeypatch.setattr(install, "is_installed", lambda t: False)
+    monkeypatch.setattr(mcp_servers, "targets",
+                        lambda: [SimpleNamespace(key="fake", registered=unreadable)])
+    install.prune_repos([_tool()])
+    assert seen == [True]
+
+
 def test_uninstall_all_touches_only_tools_that_are_installed(monkeypatch, capsys) -> None:
     from cli_tools_kit import cli, install
     mine, theirs = _tool("one", mcp="one"), _tool("two", mcp="two")

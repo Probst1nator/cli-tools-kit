@@ -74,6 +74,13 @@ reach PyPI with this release.
   keeps the `path` given there instead of falling back to `<root>/<name>` or a
   fresh clone.
 - After a failed pick, a pinned repo that was not picked no longer shows as installed.
+- A harness config that cannot be read counts as "server still registered" when the
+  installer decides whether to forget a listed repo after a removal.
+- Without an org listing, the fallback to the directories under the root no longer
+  offers a directory that holds a source from `installer.toml` (`org/` for `org/lab`),
+  so the tools of its other subdirectories are not probed.
+- A pin to a deleted directory under the root falls back to the `path` from
+  `installer.toml` even when you installed from that directory before.
 
 ### Docs
 - README § Sources states when a `path` in `installer.local.toml` is used.
