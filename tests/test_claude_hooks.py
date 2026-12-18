@@ -150,7 +150,8 @@ def test_install_merges_and_keeps_every_other_key(settings: Path, target) -> Non
     assert data["env"] == {"A": "1"}
     assert data["hooks"]["SessionStart"] == [
         {"hooks": [HAND]}, {"hooks": [{"type": "command", "command": COMMAND}]}]
-    assert stat.S_IMODE(settings.stat().st_mode) == 0o640
+    if os.name != "nt":   # Windows has no POSIX file modes
+        assert stat.S_IMODE(settings.stat().st_mode) == 0o640
     assert claude_hooks.installed_with("banner", [target]) == [target]
 
 
@@ -171,7 +172,8 @@ def test_install_is_idempotent(settings: Path, target) -> None:
 def test_a_missing_settings_file_is_created_private(settings: Path, target) -> None:
     assert not settings.exists()
     claude_hooks.apply_target("banner", [SPEC], True, target)
-    assert stat.S_IMODE(settings.stat().st_mode) == 0o600
+    if os.name != "nt":
+        assert stat.S_IMODE(settings.stat().st_mode) == 0o600
     assert not settings.with_name("settings.json" + claude_hooks.BACKUP_SUFFIX).exists()
 
 
@@ -181,7 +183,8 @@ def test_the_first_write_keeps_one_backup(settings: Path, target) -> None:
     claude_hooks.apply_target("banner", [SPEC], True, target)
     backup = settings.with_name("settings.json" + claude_hooks.BACKUP_SUFFIX)
     assert backup.read_bytes() == original
-    assert stat.S_IMODE(backup.stat().st_mode) == 0o640
+    if os.name != "nt":
+        assert stat.S_IMODE(backup.stat().st_mode) == 0o640
     claude_hooks.apply_target("banner", [SPEC], False, target)
     assert backup.read_bytes() == original
 
