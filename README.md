@@ -659,10 +659,12 @@ display is missing.
 
 Consumers, each a self-installing tool that answers `--advertise`:
 
-- [`studon-client`](https://github.com/Probst1nator/studon-client) — `ToolInstaller` + `CronInstaller` + a Claude Code skill
+- [`studon-kit`](https://github.com/Probst1nator/studon-kit) — `ToolInstaller` + `CronInstaller` + a Claude Code skill; renamed from `studon-client` with `replaces`
 - [`BlogGen`](https://github.com/AutomatedAlchemy/BlogGen) — install machinery falls back gracefully when the kit is absent
-- [`studyclaude`](https://github.com/AutomatedAlchemy/studyclaude) — same pattern
+- [`openstudy`](https://github.com/AutomatedAlchemy/openstudy) — same pattern
+- [`fau-agents`](https://github.com/AutomatedAlchemy/fau-agents) — two commands from one repo
 - [`manim-kit`](https://github.com/AutomatedAlchemy/manim-kit) — reports `skill_status`
+- [`docs-kit`](https://github.com/Probst1nator/docs-kit) — a command and a skill
 
 Two parent installers built on `gui_installer` are private (a `tools_*/<tool>/main.py`
 monorepo and a flat tree bootstrapped from a `repos.json` cache); a third walks a
