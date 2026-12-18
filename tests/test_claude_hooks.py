@@ -273,7 +273,9 @@ def test_a_box_that_was_ticked_adds_no_new_harness(settings: Path, target) -> No
     assert not settings.exists()
 
 
-@pytest.mark.parametrize("text", ["{not json", "[1, 2]", '{"hooks": []}', '{"hooks": null}'])
+@pytest.mark.parametrize("text", ["{not json", "[1, 2]", '{"hooks": []}', '{"hooks": null}',
+                                  '{"hooks": {"SessionStart": null}}',
+                                  '{"hooks": {"Stop": {"hooks": []}}}'])
 def test_a_bad_settings_file_is_left_unchanged(settings: Path, target, text: str) -> None:
     settings.write_text(text, encoding="utf-8")
     lines = []
@@ -282,6 +284,15 @@ def test_a_bad_settings_file_is_left_unchanged(settings: Path, target, text: str
     assert counts["errors"] == 1 and lines[0][1] == "error"
     assert settings.read_text(encoding="utf-8") == text
     assert "banner" not in claude_hooks.load_register()
+
+
+def test_a_group_whose_hooks_is_not_a_list_is_kept_and_skipped(settings: Path, target) -> None:
+    odd = {"matcher": "startup", "hooks": 5}
+    settings.write_text(json.dumps({"hooks": {"SessionStart": [odd]}}), encoding="utf-8")
+    counts = claude_hooks.apply("banner", [SPEC], True, [target], log=lambda *a, **k: None)
+    assert counts["errors"] == 0
+    groups = json.loads(settings.read_text(encoding="utf-8"))["hooks"]["SessionStart"]
+    assert groups[0] == odd and len(groups) == 2
 
 
 def test_a_failed_write_keeps_the_old_file_and_no_temp_file(settings: Path, target,

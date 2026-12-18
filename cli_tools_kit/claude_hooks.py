@@ -158,6 +158,9 @@ def _load(path: Path) -> Tuple[Optional[str], dict]:
         raise HookError(f"{path} does not hold a JSON object; left unchanged")
     if "hooks" in data and not isinstance(data["hooks"], dict):
         raise HookError(f"'hooks' in {path} is not an object; left unchanged")
+    for event, groups in (data.get("hooks") or {}).items():
+        if not isinstance(groups, list):
+            raise HookError(f"'hooks.{event}' in {path} is not a list; left unchanged")
     return text, data
 
 
@@ -169,7 +172,8 @@ def _specs_in(data: dict) -> List[HookSpec]:
                 continue
             matcher = group.get("matcher", "")
             matcher = matcher if isinstance(matcher, str) else ""
-            for hook in group.get("hooks") or []:
+            hooks = group.get("hooks")
+            for hook in hooks if isinstance(hooks, list) else []:
                 if (isinstance(hook, dict) and hook.get("type") == "command"
                         and isinstance(hook.get("command"), str)):
                     timeout = hook.get("timeout", 0)
@@ -223,7 +227,8 @@ def _add_to(data: dict, specs: Sequence[HookSpec]) -> List[str]:
         for group in (data.get("hooks") or {}).get(spec.event) or []:
             if not isinstance(group, dict) or (group.get("matcher") or "") != spec.matcher:
                 continue
-            for hook in group.get("hooks") or []:
+            hooks = group.get("hooks")
+            for hook in hooks if isinstance(hooks, list) else []:
                 if (isinstance(hook, dict) and hook.get("type") == "command"
                         and hook.get("command") == spec.command):
                     found = True
