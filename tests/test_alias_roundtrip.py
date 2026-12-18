@@ -8,8 +8,8 @@ the script, swept as an orphan, and run by a real shell.
 from __future__ import annotations
 
 import json
-import os
 import shutil
+import sys
 import subprocess
 from pathlib import Path
 
@@ -66,7 +66,8 @@ def test_the_script_is_found_and_is_not_an_orphan(engine, tmp_path: Path) -> Non
     assert [o.script_path for o in sweep.find_orphan_aliases()] == [str(script)]
 
 
-@pytest.mark.skipif(shutil.which("bash") is None, reason="needs bash")
+@pytest.mark.skipif(shutil.which("bash") is None or sys.platform == "win32",
+                    reason="needs bash; Windows reads shims, not the alias file")
 def test_a_shell_runs_it_with_the_same_arguments(engine, tmp_path: Path) -> None:
     script = _script(tmp_path)
     _install(engine, script, ARGS)

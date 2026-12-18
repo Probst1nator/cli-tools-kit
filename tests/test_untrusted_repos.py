@@ -8,7 +8,6 @@ files on the host, never by running a tool.
 
 from __future__ import annotations
 
-import json
 import subprocess
 from pathlib import Path
 from types import SimpleNamespace
@@ -36,8 +35,14 @@ def _tool(root: Path, name: str, marker_dir: Path) -> Path:
 
 
 def _alias(home: Path, script: Path, alias: str) -> None:
-    """What an installed CLI tool leaves: one line in the identity's alias file."""
+    """What an installed CLI tool leaves: one line in the identity's alias file,
+    or on Windows the identity's shims, which is what the engine reads there."""
     import sys
+
+    from cli_tools_kit import host
+    if host.IS_WINDOWS:
+        host.write_shims(IDENTITY.shim_path, alias, sys.executable, str(script))
+        return
     path = Path(IDENTITY.aliases_path)
     path.write_text(f"alias {alias}='{sys.executable} {script}'\n", encoding="utf-8")
 

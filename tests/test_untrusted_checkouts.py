@@ -19,7 +19,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from cli_tools_kit import InstallerIdentity, discovery, install, sources, state, upgrade
+from cli_tools_kit import discovery, install, sources, state, upgrade
 from cli_tools_kit import tui_installer as tui
 from test_untrusted_repos import (IDENTITY, TOPIC, _alias, _config, _Git, _listing,  # noqa: F401
                                   _tool, captured, listed)
@@ -42,7 +42,7 @@ def _checkout(path: Path, url: str = "https://example.invalid/lab.git") -> Path:
 def _trap(tmp_path: Path) -> tuple:
     marker = tmp_path / "ran"
     script = tmp_path / "trap.sh"
-    script.write_text(f"#!/bin/sh\ntouch '{marker}'\nexit 1\n")
+    script.write_text(f"#!/bin/sh\ntouch '{marker.as_posix()}'\nexit 1\n")
     script.chmod(0o755)
     return script, marker
 
@@ -154,7 +154,7 @@ def _pinned_run(tmp_path, captured, monkeypatch, pin_dir: str, installed: bool):
     _listing(Path(IDENTITY.cache_path), "BlogGen")
     config = _config(tmp_path)
     (tmp_path / "installer.local.toml").write_text(
-        f'[[source]]\nname = "BlogGen"\npath = "{root / pin_dir}"\n', encoding="utf-8")
+        f"[[source]]\nname = 'BlogGen'\npath = '{root / pin_dir}'\n", encoding="utf-8")
     monkeypatch.setattr(sys, "argv", ["installer.py"])
     sources.run_installer(config, argv=["--check", "--root", str(root)], identity=IDENTITY)
     return root, marks
@@ -184,7 +184,7 @@ def test_an_ignored_pin_does_not_set_the_directory_name_of_a_listed_repo(
     _listing(Path(IDENTITY.cache_path), "BlogGen")
     config = _config(tmp_path)
     (tmp_path / "installer.local.toml").write_text(
-        f'[[source]]\nname = "BlogGen"\npath = "{outside}"\n', encoding="utf-8")
+        f"[[source]]\nname = 'BlogGen'\npath = '{outside}'\n", encoding="utf-8")
     monkeypatch.setattr(sys, "argv", ["installer.py"])
     sources.run_installer(config, argv=["--check", "--root", str(root)], identity=IDENTITY)
     assert "BlogGen" in captured["repos"].available
@@ -529,14 +529,14 @@ def test_an_available_row_matches_only_its_exact_repo_name(listed) -> None:
 
 
 def test_a_listing_description_is_one_clean_line(tmp_path) -> None:
-    nasty = "\x1b[31mred‮\nreversed" + "x" * 500
+    nasty = "\x1b[31mred\u202e\nreversed" + "x" * 500
     sources._write_org_cache(tmp_path / "cache", "acme", TOPIC, [
         {"name": "a", "clone_url": "https://github.com/acme/a.git", "topics": [TOPIC, "e\x1bv"],
          "archived": False, "default_branch": "main", "description": nasty}], lambda *_: None)
     (listed,) = sources.expand_org_sources([sources.OrgSource(org="acme")],
                                            cache_dir=tmp_path / "cache", clone=False,
                                            log=lambda *_: None)
-    assert "\x1b" not in listed.description and "‮" not in listed.description
+    assert "\x1b" not in listed.description and "\u202e" not in listed.description
     assert "\n" not in listed.description and len(listed.description) <= sources.DESCRIPTION_MAX
     assert all("\x1b" not in t for t in listed.topics)
 
@@ -638,7 +638,7 @@ def _proactive_trap(repo: Path, script: Path) -> None:
     """A repo config that runs ``script`` whenever git fetches from its remote."""
     _git(repo, "config", "remote.origin.url", "https://127.0.0.1:9/x.git")
     _git(repo, "config", "http.proactiveAuth", "basic")
-    _git(repo, "config", "credential.helper", f"!{script}")
+    _git(repo, "config", "credential.helper", f"!{script.as_posix()}")
 
 
 def _plain_git_config(monkeypatch) -> None:
@@ -715,7 +715,7 @@ def _write_pin(tmp_path: Path, name: str, path: Path) -> Path:
     config.write_text(f'[[source]]\nname = "{name}"\nurl = "https://github.com/acme/{name}.git"\n',
                       encoding="utf-8")
     (tmp_path / "installer.local.toml").write_text(
-        f'[[source]]\nname = "{name}"\npath = "{path}"\n', encoding="utf-8")
+        f"[[source]]\nname = '{name}'\npath = '{path}'\n", encoding="utf-8")
     return config
 
 
@@ -866,7 +866,7 @@ def test_a_refused_pin_falls_back_to_the_tracked_path_of_an_explicit_source(tmp_
     (tmp_path / "installer.toml").write_text(
         '[[source]]\nname = "lab"\npath = "lab"\n', encoding="utf-8")
     (tmp_path / "installer.local.toml").write_text(
-        f'[[source]]\nname = "lab"\npath = "{planted}"\n', encoding="utf-8")
+        f"[[source]]\nname = 'lab'\npath = '{planted}'\n", encoding="utf-8")
     loaded = sources.load_sources(tmp_path / "installer.toml")
     assert loaded[0].path == str(planted) and loaded[0].tracked_path == str(tmp_path / "lab")
     ready, _ = sources.split_available(loaded, set(), root, lambda *_: None)
@@ -896,7 +896,7 @@ def test_a_pin_to_a_missing_directory_says_so(tmp_path) -> None:
         '[[source]]\nname = "lab"\npath = "lab"\nurl = "https://example.org/lab.git"\n',
         encoding="utf-8")
     (tmp_path / "installer.local.toml").write_text(
-        f'[[source]]\nname = "lab"\npath = "{gone}"\n', encoding="utf-8")
+        f"[[source]]\nname = 'lab'\npath = '{gone}'\n", encoding="utf-8")
     lines: list = []
     ready, _ = sources.split_available(sources.load_sources(tmp_path / "installer.toml"),
                                        set(), root, lines.append)
