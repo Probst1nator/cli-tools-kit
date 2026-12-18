@@ -83,7 +83,7 @@ def spec_errors(item) -> List[str]:
         return ["not an object"]
     errors = []
     event = item.get("event")
-    if event not in EVENTS:
+    if not isinstance(event, str) or event not in EVENTS:
         errors.append(f"unknown event {event!r}")
     matcher = item.get("matcher", "")
     if not isinstance(matcher, str):
@@ -156,8 +156,7 @@ def _load(path: Path) -> Tuple[Optional[str], dict]:
         raise HookError(f"{path} is not valid JSON ({exc}); left unchanged") from exc
     if not isinstance(data, dict):
         raise HookError(f"{path} does not hold a JSON object; left unchanged")
-    hooks = data.get("hooks")
-    if hooks is not None and not isinstance(hooks, dict):
+    if "hooks" in data and not isinstance(data["hooks"], dict):
         raise HookError(f"'hooks' in {path} is not an object; left unchanged")
     return text, data
 

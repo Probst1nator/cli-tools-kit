@@ -73,6 +73,7 @@ def test_parse_joins_the_argv_with_shell_quoting_and_drops_bad_items() -> None:
         {"event": "PreToolUse", "matcher": "Bash", "command": ARGV, "timeout": 5},
         {"event": "SessionStart", "command": ARGV},                # a duplicate
         {"event": "NoSuchEvent", "command": ARGV},
+        {"event": ["Stop"], "command": ARGV},                 # not a string
         {"event": "Stop", "command": ["python", "x.py"]},          # relative
         {"event": "Stop", "command": ARGV, "timeout": True},
         "not an object",
@@ -99,6 +100,8 @@ def test_validator_checks_claude_hooks() -> None:
     assert any("unknown event" in e for e in errors)
     assert any("absolute paths" in e for e in errors)
     assert any("timeout" in e for e in errors)
+    record["claude_hooks"] = [{"event": {"Stop": 1}, "command": ARGV}]
+    assert any("unknown event" in e for e in validate_advertise([record]))
 
 
 def test_advertise_emits_claude_hooks_only_when_set(capsys) -> None:
@@ -270,7 +273,7 @@ def test_a_box_that_was_ticked_adds_no_new_harness(settings: Path, target) -> No
     assert not settings.exists()
 
 
-@pytest.mark.parametrize("text", ["{not json", "[1, 2]", '{"hooks": []}'])
+@pytest.mark.parametrize("text", ["{not json", "[1, 2]", '{"hooks": []}', '{"hooks": null}'])
 def test_a_bad_settings_file_is_left_unchanged(settings: Path, target, text: str) -> None:
     settings.write_text(text, encoding="utf-8")
     lines = []
