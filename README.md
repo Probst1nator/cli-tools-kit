@@ -623,6 +623,26 @@ def test_advertise():
 It runs the probe the way a parent does (5 s limit, only JSON on stdout) and
 fails with every problem it finds.
 
+## Showing that a tool works with the kit
+
+Put the badge and one line directly under the README's title, so the first
+screen of the repo says it:
+
+```markdown
+[![cli-tools-kit compatible](https://raw.githubusercontent.com/Probst1nator/cli-tools-kit/main/assets/badge.svg)](https://github.com/Probst1nator/cli-tools-kit)
+
+Installs with [cli-tools-kit](https://github.com/Probst1nator/cli-tools-kit):
+`<command> --install` adds the command, and any installer built on the kit lists it.
+```
+
+The badge is an SVG in this repo, so showing it calls no third-party service.
+Two more things make the claim hold:
+
+- The GitHub topic `cli-tool-kit` on the repo: an org installer offers every
+  public repo of its org that carries it (see § Sources).
+- `assert_advertises` in the tool's own tests (above), so a broken probe fails
+  the tool's tests instead of silently dropping it from every installer.
+
 ## Tests
 
 ```bash
