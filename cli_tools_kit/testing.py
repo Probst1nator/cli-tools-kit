@@ -23,7 +23,7 @@ import subprocess
 import sys
 from typing import List, Optional
 
-from . import claude_hooks, host
+from . import claude_hooks, discovery, host
 
 # field -> (type, required). Mirrors PROTOCOL.md § Metadata schema.
 FIELDS = {
@@ -51,6 +51,7 @@ FIELDS = {
     "mcp_name": (str, False),
     "mcp_command": (list, False),
     "claude_hooks": (list, False),
+    "replaces": (list, False),
 }
 TAGS = {"GUI", "CLI", "Icon", "Plugin"}
 SKILL_STATUSES = {"absent", "current", "stale"}
@@ -120,6 +121,13 @@ def validate_advertise(data) -> List[str]:
             unknown = sorted(set(conditions) - AUTOSTART_CONDITIONS)
             if unknown:
                 errors.append(f"{where}: unknown autostart_conditions {unknown}")
+        replaces = entry.get("replaces")
+        if isinstance(replaces, list):
+            # The installer ignores what it cannot use as a former name.
+            bad = [v for v in replaces
+                   if not (isinstance(v, str) and discovery._FORMER_NAME.fullmatch(v))]
+            if bad:
+                errors.append(f"{where}: replaces holds what is no single name: {bad}")
     return errors
 
 

@@ -23,6 +23,7 @@ def test_a_valid_entry_has_no_errors() -> None:
     assert validate_advertise([GOOD]) == []
     assert validate_advertise(GOOD) == []   # a single object is tolerated
     assert validate_advertise([{**GOOD, "future_field": 1}]) == []
+    assert validate_advertise([{**GOOD, "replaces": ["greet", "old.greeter"]}]) == []
 
 
 @pytest.mark.parametrize("entry, needle", [
@@ -33,6 +34,8 @@ def test_a_valid_entry_has_no_errors() -> None:
     ({**GOOD, "args": ["--a", 3]}, "'args' must be a list of strings"),
     ({**GOOD, "skill_status": "fresh"}, "skill_status must be one of"),
     ({**GOOD, "autostart_conditions": ["battery"]}, "unknown autostart_conditions"),
+    ({**GOOD, "replaces": "greet"}, "'replaces' must be list"),
+    ({**GOOD, "replaces": ["greet", "two words", 3]}, "replaces holds what is no single name"),
 ])
 def test_each_protocol_break_is_named(entry: dict, needle: str) -> None:
     errors = validate_advertise([entry])

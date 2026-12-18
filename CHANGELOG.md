@@ -18,6 +18,7 @@ Stability for what counts as the public surface.
   old names too. See PROTOCOL.md § Renaming a tool.
 - `SkillTarget.retire(tool, old_name)`: optional. A wrapper's skill target sets
   it to take part in renames. `ToolMetadata.replaces` emits the field.
+- `testing.validate_advertise` checks `replaces`: a list of single names.
 
 ### Fixed
 - A renamed tool no longer leaves its old alias, shortcut, autostart entry and
