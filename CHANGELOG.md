@@ -7,6 +7,8 @@ Stability for what counts as the public surface.
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-18
+
 ### Added
 
 - Claude Code hooks as a fourth per-tool column, next to Skill, MCP and plugin.
