@@ -208,7 +208,9 @@ def test_conditions_turn_the_autostart_entry_into_a_gated_copy(engine) -> None:
     assert ok, msg
     entry = engine.get_autostart_path(tool)
     assert not os.path.islink(entry)
-    assert "cli-tools-kit-autostart-gate" in Path(entry).read_text()
+    # The gate is the console script when it is on PATH, else `python -m` of its module.
+    text = Path(entry).read_text()
+    assert "cli-tools-kit-autostart-gate" in text or "cli_tools_kit.autostart_gate" in text
 
 
 def test_a_deleted_tool_leaves_an_orphan_that_cleanup_removes(engine, fake_tree: Path) -> None:

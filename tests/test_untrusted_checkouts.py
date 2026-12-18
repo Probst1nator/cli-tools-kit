@@ -27,6 +27,19 @@ from test_untrusted_repos import (IDENTITY, TOPIC, _alias, _config, _Git, _listi
 git_only = pytest.mark.skipif(shutil.which("git") is None, reason="git is not installed")
 
 
+def _git_version() -> tuple[int, ...]:
+    try:
+        out = subprocess.run(["git", "--version"], capture_output=True, text=True).stdout
+        return tuple(int(p) for p in out.split()[2].split(".")[:2])
+    except (OSError, IndexError, ValueError):
+        return (0,)
+
+
+# http.proactiveAuth came with git 2.46; an older git ignores it, so the trap never fires.
+proactive_auth = pytest.mark.skipif(_git_version() < (2, 46),
+                                    reason="git older than 2.46 has no http.proactiveAuth")
+
+
 def _git(cwd: Path, *args: str) -> None:
     subprocess.run(["git", "-c", "init.defaultBranch=main", *args], cwd=cwd, check=True,
                    capture_output=True)
@@ -692,6 +705,7 @@ def test_a_bare_repo_next_to_a_benign_dot_git_is_not_used(tmp_path, engine_state
 
 
 @git_only
+@proactive_auth
 def test_the_trap_config_does_run_when_git_finds_the_repo_itself(tmp_path) -> None:
     # Guards the two tests above: without it they would pass for a trap that never fires.
     script, marker = _trap(tmp_path)
