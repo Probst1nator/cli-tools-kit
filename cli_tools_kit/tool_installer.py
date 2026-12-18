@@ -173,6 +173,10 @@ class ToolMetadata:
     # With the Icon tag: a copy of the Start Menu shortcut on the Desktop too
     # (PROTOCOL.md § Tags). Windows only; on Linux the app-menu entry is it.
     desktop_shortcut: bool = False
+    # Names this record was installed under before (PROTOCOL.md § Renaming a
+    # tool): a former alias, .desktop stem or skill name. The installer retires
+    # what it made under them when it installs this record.
+    replaces: Optional[List[str]] = None
 
 
 class ToolInstaller:

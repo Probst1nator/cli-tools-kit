@@ -362,7 +362,11 @@ def cli_check() -> int:
         if t.claude_plugin:
             continue  # no shortcut or skill to reconcile, and `claude` would go online
         shortcut_installed = install.is_installed(t)
-        skill_present = bool(t.skill_name) and install._skill_installed(t.skill_name)
+        # A skill still under a former name (``replaces``) is the skill, installed.
+        former_skills = [old for old in install.former_names(t)
+                         if t.skill_name and install.former_skill_installed(t, old)]
+        skill_present = bool(t.skill_name) and (install._skill_installed(t.skill_name)
+                                                or bool(former_skills))
         # (1) drifted shortcut -> network-free refresh. Count it only if the
         #     install actually RESOLVED the drift (re-check needs_update), so a
         #     persistent/unresolvable mismatch can't be reported every login.
@@ -387,6 +391,12 @@ def cli_check() -> int:
             elif _file_sig(p) != before:
                 applied.append(f"{t.name}: skill {t.skill_name}")
             # else current -> stay silent
+            for old in former_skills if ok else ():
+                done, msg = install.retire_skill(t, old)
+                if done:
+                    applied.append(f"{t.name}: skill {old} retired")
+                else:
+                    failed.append(f"{t.name}: skill {old} ({msg})")
         elif t.skill_name and shortcut_installed:
             new_skills.append(f"{t.skill_name} ({t.name})")  # installed tool, new skill
         # (3) genuinely new: neither shortcut nor skill present (a tool already

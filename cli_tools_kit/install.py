@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import os
 import shlex
+import shutil
 import subprocess
 import sys
-from typing import Callable, NamedTuple, Optional
+from typing import Callable, List, NamedTuple, Optional, Tuple
 
 from . import discovery
 from . import host
@@ -131,11 +132,15 @@ def is_installed(tool: discovery.ToolEntry) -> bool:
         return plugins.is_enabled(tool.claude_plugin, tool.claude_config_dir)
     has_icon = "Icon" in tool.tags
     if has_icon:
-        # Check for the .desktop file (a .lnk on Windows)
-        return os.path.exists(tool_shortcut_path(tool))
+        # Check for the .desktop file (a .lnk on Windows), or one under a former name
+        if os.path.exists(tool_shortcut_path(tool)):
+            return True
+        return any(r.kind == "shortcut" for r in replaced_installs(tool))
     else:
         # Check if ANY alias points to this script (not just the expected one)
-        return _find_alias_for_script(tool.script_path) is not None
+        if _find_alias_for_script(tool.script_path) is not None:
+            return True
+        return any(r.kind == "alias" for r in replaced_installs(tool))
 
 
 def needs_update(tool: discovery.ToolEntry) -> bool:
@@ -149,6 +154,8 @@ def needs_update(tool: discovery.ToolEntry) -> bool:
     """
     if tool.claude_plugin or tool.source_repo:
         return False
+    if replaced_installs(tool):
+        return True   # installed under a former name: the install retires it
     has_icon = "Icon" in tool.tags
     if has_icon:
         if host.IS_WINDOWS:
@@ -187,6 +194,202 @@ def needs_update(tool: discovery.ToolEntry) -> bool:
         if not aliases_for_script:
             return False  # Not installed
         return tool.alias not in aliases_for_script  # installed under a different name → rename
+
+
+# --- renamed tools (PROTOCOL.md § Renaming a tool) ---------------------------
+# A record's `replaces` lists the names it was installed under before. What
+# this installer made under such a name and that starts the same script is
+# retired once the record is installed under its new name: the alias, the
+# shortcut and the autostart entry, which moves to the new name. Skills are
+# retired by each skill target (tui_installer.SkillTarget.retire).
+
+
+class Replaced(NamedTuple):
+    """One thing this installer made under a former name of a tool."""
+    kind: str   # "alias", "shortcut" or "autostart"
+    name: str   # the former name
+    path: str   # the shortcut or autostart file; "" for an alias
+
+
+def _same_script(a: str, b: str) -> bool:
+    """Whether two paths name one script, also through a symlinked directory."""
+    try:
+        return (os.path.normcase(os.path.realpath(a))
+                == os.path.normcase(os.path.realpath(b)))
+    except (OSError, ValueError):
+        return False
+
+
+def _names_in_use(tool: discovery.ToolEntry) -> set:
+    """The names other discovered rows use now. A former name one of them took
+    over is never retired, even when the same script answers to it."""
+    used = set()
+    for other in state.DISCOVERED_TOOLS or ():
+        if (other.script_path, other.alias, other.desktop_file) == (
+                tool.script_path, tool.alias, tool.desktop_file):
+            continue
+        used |= {other.alias, os.path.splitext(other.desktop_file)[0], other.skill_name}
+    return used - {""}
+
+
+def former_names(tool: discovery.ToolEntry) -> List[str]:
+    """``tool.replaces`` without the names another discovered row uses now."""
+    replaces = getattr(tool, "replaces", ())   # a wrapper's own row type may lack it
+    if not replaces or tool.claude_plugin or tool.source_repo:
+        return []
+    used = _names_in_use(tool)
+    return [name for name in replaces if name not in used]
+
+
+def replaced_installs(tool: discovery.ToolEntry) -> List[Replaced]:
+    """What this installer made under one of *tool*'s former names for its script."""
+    names = former_names(tool)
+    if not names:
+        return []
+    from . import autostart, sweep  # noqa: PLC0415 — both import this module
+    found = []
+    aliases = _load_aliases()
+    stem = os.path.splitext(tool.desktop_file)[0]
+    for old in names:
+        cmd = aliases.get(old) if old != tool.alias else None
+        if cmd is not None and any(_same_script(w, tool.script_path)
+                                   for w in command_words(cmd)
+                                   if w.endswith(".py") and os.path.isabs(w)):
+            found.append(Replaced("alias", old, ""))
+        if old == stem:
+            continue   # the shortcut and autostart entry under this name are the current ones
+        old_tool = tool._replace(desktop_file=old + ".desktop")
+        shortcut = tool_shortcut_path(old_tool)
+        script = sweep.shortcut_script(shortcut) if os.path.isfile(shortcut) else None
+        if script and _same_script(script, tool.script_path):
+            found.append(Replaced("shortcut", old, shortcut))
+        entry = autostart.get_autostart_path(old_tool)
+        if os.path.lexists(entry):
+            script = sweep.shortcut_script(entry)
+            # A symlink to the old shortcut is the plain entry; it dangles once
+            # that shortcut is gone.
+            ours = (script is not None and _same_script(script, tool.script_path)) or (
+                script is None and os.path.islink(entry)
+                and os.path.normcase(os.path.join(os.path.dirname(entry), os.readlink(entry)))
+                == os.path.normcase(shortcut))
+            if ours:
+                found.append(Replaced("autostart", old, entry))
+    return found
+
+
+def retire_replaced(tool: discovery.ToolEntry, keep_autostart: bool = True) -> Tuple[bool, str]:
+    """Remove what :func:`replaced_installs` finds.
+
+    Run after *tool* was installed under its current names: an autostart
+    entry under a former name moves to the new one, conditions included. With
+    ``keep_autostart=False`` (after a removal) it is dropped. Returns
+    ``(ok, output)``; output is empty when there was nothing to retire.
+    """
+    found = replaced_installs(tool)
+    if not found:
+        return True, ""
+    from . import autostart, autostart_gate  # noqa: PLC0415
+    ok, lines = True, []
+    now = tool.alias or os.path.splitext(tool.desktop_file)[0]
+    gone = [r.name for r in found if r.kind == "alias"]
+    if gone:
+        aliases = _load_aliases()
+        for name in gone:
+            aliases.pop(name, None)
+        try:
+            _save_aliases(aliases)
+            lines += [f"alias {name} retired: {now} replaces it" for name in gone]
+        except OSError as exc:
+            ok = False
+            lines.append(f"could not retire alias {', '.join(gone)}: {exc}")
+    autostart_was_on = False
+    for r in found:
+        if r.kind != "autostart":
+            continue
+        slug, key = state.IDENTITY.slug, autostart.autostart_tool_key(tool)
+        conditions = autostart_gate.load_tool_conditions(slug, r.name)
+        try:
+            os.remove(r.path)
+        except OSError as exc:
+            ok = False
+            lines.append(f"could not remove the autostart entry {r.path}: {exc}")
+            continue
+        autostart_was_on = True
+        if keep_autostart and conditions and not autostart_gate.load_tool_conditions(slug, key):
+            autostart_gate.save_tool_conditions(slug, key, conditions)
+        autostart_gate.save_tool_conditions(slug, r.name, None)
+        lines.append(f"autostart entry {os.path.basename(r.path)} retired")
+    for r in found:
+        if r.kind != "shortcut":
+            continue
+        try:
+            os.remove(r.path)
+            lines.append(f"shortcut {os.path.basename(r.path)} retired: {now} replaces it")
+        except OSError as exc:
+            ok = False
+            lines.append(f"could not remove the shortcut {r.path}: {exc}")
+    if keep_autostart and autostart_was_on and not autostart.is_autostart_enabled(tool):
+        done, msg = autostart.enable_autostart(tool)
+        ok = ok and done
+        lines.append(msg if done else f"autostart under the new name failed: {msg}")
+    return ok, "\n".join(lines)
+
+
+def _retire_after(tool: discovery.ToolEntry, ok: bool, out: str) -> Tuple[bool, str]:
+    """After a successful install of *tool*: retire what its former names left."""
+    if not ok or not getattr(tool, "replaces", ()):
+        return ok, out
+    done, retired = retire_replaced(tool)
+    return done, "\n".join(part for part in (out, retired) if part)
+
+
+def _skill_md_name(path: str) -> Optional[str]:
+    """The ``name:`` of a SKILL.md's front matter, or None without one."""
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            if fh.readline().strip() != "---":
+                return None
+            for line in fh:
+                line = line.strip()
+                if line == "---":
+                    return None
+                if line.startswith("name:"):
+                    return line.split(":", 1)[1].strip().strip("'\"")
+    except (OSError, UnicodeDecodeError):
+        return None
+    return None
+
+
+def former_skill_installed(tool: discovery.ToolEntry, old: str) -> bool:
+    """Whether ``~/.claude/skills/<old>`` holds the skill *tool* had under that name."""
+    if not tool.skill_name or old == tool.skill_name:
+        return False
+    return _skill_md_name(os.path.join(state.CLAUDE_SKILLS_DIR, old, "SKILL.md")) == old
+
+
+def retire_skill(tool: discovery.ToolEntry, old: str) -> Tuple[bool, str]:
+    """Remove ``~/.claude/skills/<old>``, the skill *tool* had under a former name.
+
+    Only a skill whose SKILL.md names itself *old*, and only for a name the
+    tool lists in ``replaces``: a skill of that name someone else wrote stays.
+    """
+    if old not in former_names(tool) or old == tool.skill_name:
+        return False, f"{old} is not a former skill name of {tool.name}"
+    path = os.path.join(state.CLAUDE_SKILLS_DIR, old)
+    if not os.path.lexists(path):
+        return True, f"{path} is not there"
+    name = _skill_md_name(os.path.join(path, "SKILL.md"))
+    if name != old:
+        return False, (f"{path} does not hold a skill named {old!r}"
+                       f"{f' (it names {name!r})' if name else ''}; left as it is")
+    try:
+        if os.path.islink(path):
+            os.unlink(path)
+        else:
+            shutil.rmtree(path)
+    except OSError as exc:
+        return False, f"could not remove {path}: {exc}"
+    return True, f"skill {old} retired: {tool.skill_name or tool.name} replaces it"
 
 
 def lifecycle_args(tool: discovery.ToolEntry) -> list:
@@ -237,7 +440,7 @@ def install_available(tool: discovery.ToolEntry, skip_deps: bool = False) -> tup
         return False, f"{tool.name}: {found} holds no tool to install"
     outputs, all_ok, any_ok = [f"{tool.name}: using {found}"], True, False
     for real in tools:
-        done, out = install_tool(real, skip_deps)
+        done, out = _retire_after(real, *install_tool(real, skip_deps))
         all_ok = all_ok and done
         any_ok = any_ok or done
         outputs.append(f"{real.name}: {'installed' if done else 'FAILED'}")
@@ -298,7 +501,7 @@ def install_row(tool: discovery.ToolEntry, skip_deps: bool = False) -> tuple[boo
     """
     if tool.source_repo:
         return install_available(tool, skip_deps)
-    return install_tool(tool, skip_deps)
+    return _retire_after(tool, *install_tool(tool, skip_deps))
 
 
 def remove_row(tool: discovery.ToolEntry) -> tuple[bool, str]:
@@ -310,7 +513,12 @@ def remove_row(tool: discovery.ToolEntry) -> tuple[bool, str]:
     """
     if tool.source_repo:
         return False, _PLACEHOLDER_REMOVE.format(name=tool.source_repo)
-    return remove_tool(tool)
+    ok, out = remove_tool(tool)
+    if not ok or not getattr(tool, "replaces", ()):
+        return ok, out
+    # What the tool had under a former name goes too; its --remove knows only the new one.
+    done, retired = retire_replaced(tool, keep_autostart=False)
+    return done, "\n".join(part for part in (out, retired) if part)
 
 
 def prune_repos(tools) -> None:

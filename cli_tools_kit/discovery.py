@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -47,6 +48,7 @@ class ToolEntry(NamedTuple):
     mcp_command: Tuple[str, ...] = ()  # The argv that starts that server (absolute paths); the installer registers it with each harness
     source_repo: str = ""          # Name of a listed repo that is not cloned or installed yet. The row is built from the listing's metadata, script_path is where the clone will go, and picking it clones the repo and installs its tools. See cli_tools_kit.sources.
     claude_hooks: Tuple["claude_hooks.HookSpec", ...] = ()  # Claude Code hooks the tool asks for; see cli_tools_kit.claude_hooks
+    replaces: Tuple[str, ...] = ()  # Names this row was installed under before (an alias, a .desktop stem, a skill name). Installing it retires what this installer made under them. See PROTOCOL.md § Renaming a tool.
 
 
 def _group_label(entry: "ToolEntry") -> str:
@@ -80,6 +82,27 @@ def group_tools(tools: List[ToolEntry]) -> List[ToolGroup]:
 
 
 # ================= METADATA EXTRACTION =================
+
+# One directory or alias name: what a former name may be. No path separator,
+# no leading dot, so a name can never reach outside the directory it is used in.
+_FORMER_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]*")
+
+
+def _former_names(value) -> Tuple[str, ...]:
+    """The usable entries of an advertised ``replaces`` list: single names, once each.
+
+    A name the record still uses for one kind of thing (its .desktop stem,
+    say) can be a former name for another (its alias); the installer checks
+    each kind against the name the record uses for it now.
+    """
+    if not isinstance(value, list):
+        return ()
+    names = []
+    for name in value:
+        if isinstance(name, str) and _FORMER_NAME.fullmatch(name) and name not in names:
+            names.append(name)
+    return tuple(names)
+
 
 def get_metadata_native(file_path: str, category: str) -> List[ToolEntry]:
     """
@@ -162,6 +185,7 @@ def get_metadata_native(file_path: str, category: str) -> List[ToolEntry]:
                     mcp_command=mcp_command,
                     # Invalid hook items are dropped; testing.validate_advertise names them.
                     claude_hooks=claude_hooks.parse_advertised(item.get("claude_hooks")),
+                    replaces=_former_names(item.get("replaces")),
                 ))
     except (subprocess.TimeoutExpired, json.JSONDecodeError, Exception):
         # If a tool fails to advertise, it is ignored.
@@ -269,7 +293,8 @@ def _entries_from(rows) -> Optional[List[ToolEntry]]:
     try:
         return [ToolEntry(**{**row, "mcp_command": tuple(row.get("mcp_command") or ()),
                              "claude_hooks": tuple(claude_hooks.HookSpec(*h) for h in
-                                                   row.get("claude_hooks") or ())})
+                                                   row.get("claude_hooks") or ()),
+                             "replaces": tuple(row.get("replaces") or ())})
                 for row in rows]
     except (TypeError, AttributeError):
         return None

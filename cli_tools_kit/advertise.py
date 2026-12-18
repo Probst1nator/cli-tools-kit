@@ -81,6 +81,9 @@ def advertise(metadata: Union[ToolMetadata, List[ToolMetadata]]) -> NoReturn:
         conditions = getattr(m, "autostart_conditions", None)
         if conditions:
             record["autostart_conditions"] = list(conditions)
+        replaces = getattr(m, "replaces", None)
+        if replaces:
+            record["replaces"] = list(replaces)
         if getattr(m, "desktop_shortcut", False):
             record["desktop_shortcut"] = True
         out.append(record)

@@ -190,6 +190,34 @@ def remove_orphan_alias(orphan: OrphanAlias) -> tuple[bool, str]:
         return False, f"Failed to remove alias '{orphan.name}': {e}"
 
 
+def shortcut_script(path: str, identity=None) -> Optional[str]:
+    """The absolute script a shortcut of this installer starts, or None.
+
+    A ``.desktop`` file counts only when it carries the installer's marker
+    keyword; a symlink (an autostart entry) is read through. A Windows
+    ``.lnk`` names the script in its arguments.
+    """
+    identity = identity if identity is not None else state.IDENTITY
+    if path.endswith('.lnk'):
+        if not host.IS_WINDOWS:
+            return None
+        words = command_words(host.shortcut_arguments(path) or "")
+        return next((w for w in words if w.endswith('.py') and os.path.isabs(w)), None)
+    exec_line, keywords = None, set()
+    try:
+        with open(path, 'r') as fh:
+            for line in fh:
+                if line.startswith('Exec='):
+                    exec_line = line.strip().split('=', 1)[1]
+                elif line.startswith('Keywords='):
+                    keywords = set(line.strip().split('=', 1)[1].split(';'))
+    except OSError:
+        return None
+    if identity.marker_token not in keywords:
+        return None
+    return _exec_script(exec_line)
+
+
 def installed_scripts(identity=None) -> set:
     """The absolute scripts that an installed shortcut or alias of this installer runs.
 

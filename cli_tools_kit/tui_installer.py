@@ -70,6 +70,9 @@ class SkillTarget(NamedTuple):
     uninstall: Callable[[ToolEntry], Tuple[bool, str]]  # (ok, output)
     stale: Callable[[ToolEntry], bool] = lambda tool: False  # reinstall even if present
     available: Callable[[], bool] = lambda: True            # does this host have the harness?
+    # Remove the copy registered under a former name (the tool's ``replaces``).
+    # Without it the target is not told about renames: the old copy stays.
+    retire: Optional[Callable[[ToolEntry, str], Tuple[bool, str]]] = None
 
 
 def claude_target() -> SkillTarget:
@@ -81,6 +84,7 @@ def claude_target() -> SkillTarget:
         install=lambda tool: gi.install_skill_for_tool(tool),
         uninstall=lambda tool: gi.uninstall_skill_for_tool(tool),
         stale=lambda tool: tool.skill_status == "stale",
+        retire=lambda tool, old: gi.retire_skill(tool, old),
     )
 
 
@@ -345,6 +349,30 @@ def _opencode_stale(tool: ToolEntry) -> bool:
     return stored != _tool_signature(tool)
 
 
+def _opencode_retire(tool: ToolEntry, old: str) -> Tuple[bool, str]:
+    """Remove opencode's own copy under a former skill name, if the kit made it.
+
+    A copy in ~/.claude/skills that opencode also reads is the claude target's
+    to retire, not this one's.
+    """
+    former = tool._replace(skill_name=old)
+    try:
+        own = _opencode_own_dir(former)
+    except ValueError as exc:
+        return False, str(exc)
+    if not os.path.lexists(own):
+        _opencode_mark(former, None)
+        return True, f"{own} is not there"
+    if not _opencode_owned(former):
+        return False, _not_ours(former, own, "was not installed by this installer")
+    if os.path.islink(own):
+        os.unlink(own)
+    else:
+        shutil.rmtree(own)
+    _opencode_mark(former, None)
+    return True, f"skill {old} retired from {own}"
+
+
 def opencode_target() -> SkillTarget:
     """opencode: it reads ``~/.claude/skills``; else its own copy in its config dir."""
     return SkillTarget(
@@ -355,17 +383,83 @@ def opencode_target() -> SkillTarget:
         uninstall=_opencode_uninstall,
         stale=_opencode_stale,
         available=mcp_servers.opencode_available,
+        retire=_opencode_retire,
     )
 
 
+def _former_skills(target: SkillTarget, tool: ToolEntry) -> List[str]:
+    """The former skill names of *tool* that *target* still has a copy under."""
+    if target.retire is None or not tool.skill_name:
+        return []
+    found = []
+    for old in gi.former_names(tool):
+        if old == tool.skill_name:
+            continue
+        try:
+            former = tool._replace(skill_name=_checked_skill_name(old))
+            # ~/.claude/skills/<old> counts only when it names itself <old>:
+            # a skill of that name someone else wrote is no former copy.
+            if target.key == "claude":
+                there = gi.former_skill_installed(tool, old)
+            else:
+                there = target.installed(former)
+            if there:
+                found.append(old)
+        except (ValueError, OSError):
+            continue
+    return found
+
+
+def with_replaces(target: SkillTarget) -> SkillTarget:
+    """*target*, told about renamed skills (PROTOCOL.md § Renaming a tool).
+
+    A copy under a former name counts as the skill being there but stale, so
+    every screen and ``--check`` refresh it. Installing writes the new name
+    and then retires the old ones; removing removes both. A target without
+    ``retire`` is returned as it is.
+    """
+    if target.retire is None or getattr(target.install, "_with_replaces", False):
+        return target
+
+    def installed(tool: ToolEntry) -> bool:
+        return target.installed(tool) or bool(_former_skills(target, tool))
+
+    def stale(tool: ToolEntry) -> bool:
+        return bool(_former_skills(target, tool)) or target.stale(tool)
+
+    def _retire_all(tool: ToolEntry, ok: bool, out: str) -> Tuple[bool, str]:
+        lines = [out] if out else []
+        for old in _former_skills(target, tool):
+            done, msg = target.retire(tool, old)
+            ok = ok and done
+            if msg:
+                lines.append(msg)
+        return ok, "\n".join(lines)
+
+    def install(tool: ToolEntry) -> Tuple[bool, str]:
+        ok, out = target.install(tool)
+        return _retire_all(tool, ok, out) if ok else (ok, out)
+
+    def uninstall(tool: ToolEntry) -> Tuple[bool, str]:
+        if target.installed(tool):
+            ok, out = target.uninstall(tool)
+        else:
+            ok, out = True, ""
+        return _retire_all(tool, ok, out)
+
+    install._with_replaces = True   # type: ignore[attr-defined]
+    return target._replace(installed=installed, stale=stale, install=install,
+                           uninstall=uninstall)
+
+
 def default_targets() -> List[SkillTarget]:
-    return [claude_target(), opencode_target()]
+    return [with_replaces(claude_target()), with_replaces(opencode_target())]
 
 
 def skill_targets() -> List[SkillTarget]:
     """The wrapper's ``run(skill_targets=...)``, else the built-in ones."""
     chosen = gi.SKILL_TARGETS
-    return list(chosen) if chosen is not None else default_targets()
+    return [with_replaces(t) for t in chosen] if chosen is not None else default_targets()
 
 
 def present(targets: List) -> List:

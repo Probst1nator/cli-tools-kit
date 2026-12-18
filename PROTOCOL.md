@@ -66,6 +66,7 @@ Each dict in the list describes one installable variant of the tool.
 | `mcp_command` | list[str] | with `mcp_name` | — | The argv that starts that server, with absolute paths (e.g. the venv's python and the server script). |
 | `claude_hooks` | list[object] | no | — | Claude Code hooks the tool asks for: `{"event", "matcher"?, "command": [argv], "timeout"?}` each. See "Optional `claude_hooks`" below. |
 | `desktop_shortcut` | bool | no | `False` | With `Icon`: also put a copy of the Start Menu shortcut on the Desktop. Windows only. See "Tags" below. |
+| `replaces` | list[str] | no | `[]` | Names this record was installed under before: a former `alias`, `.desktop` stem or `skill_name`. Installing the record retires what the parent made under them. See "Renaming a tool" below. |
 
 All of these are fields of `ToolMetadata`, and `advertise()` emits each optional
 one only when it is set. A record that never touched them is byte-identical to
@@ -534,6 +535,47 @@ wins), the record carries a `sudo` bool and free-form tags such as `update` or
 installing them. Do not point a compliant parent at that tree, and do not expect
 its scripts to answer a compliant probe.
 
+## Renaming a tool
+
+A new alias, `.desktop` file or skill name alone leaves the old one in place:
+the parent cannot tell a renamed record from a new one, so the host ends up
+with both names. List the old names in `replaces` and one install moves the
+tool over:
+
+```json
+{"name": "StudOn Client", "desktop_file": "studon-kit.desktop", "alias": "studon-kit",
+ "skill_name": "studon-kit", "replaces": ["studon-client", "studon_client"], ...}
+```
+
+Each entry is one name, the way the record used it before: an alias, a
+`.desktop` stem (without `.desktop`) or a skill name. One name can stand for
+all three. When the parent installs the record, it then
+
+- removes the alias of that name from its alias file (the shim on Windows),
+  when it starts the same script;
+- removes its shortcut `<name>.desktop` (`<name>.lnk`), when it starts the
+  same script;
+- moves an autostart entry `<name>.desktop` to the new name, together with
+  its conditions;
+- has each skill target retire its copy under that name. The built-in Claude
+  Code target removes `~/.claude/skills/<name>/` only when its `SKILL.md`
+  names itself `<name>` in the front matter, so a skill of that name someone
+  else wrote stays. A wrapper's own target takes part when it sets
+  `SkillTarget.retire`.
+
+Until then a record installed under a former name counts as installed and in
+need of an update: the Update in the window, `--update-all` and, where the
+installer reconciles shortcuts at login (`CHECK_RECONCILE_SHORTCUTS`), `--check`
+finish the move without asking. `--check` retires an old Claude Code skill copy
+either way. Removing the record removes the old names as well. A name another record of the host uses now is never retired.
+"The same script" compares real paths, so a tool whose directory was renamed
+and left a symlink under its old name still matches.
+
+Keep the old names in `replaces` for as long as hosts may still have them; a
+parent that does not know the field ignores it. Directories the tool writes
+its data to are not names in this sense: keep those as they are, or move the
+data yourself.
+
 ## When reinstallation is required
 
 `.desktop` files contain hardcoded absolute paths. After certain changes you
@@ -542,7 +584,7 @@ must `--remove` then `--install` to update them.
 | Change | Reinstall? | Reason |
 |---|---|---|
 | Tool directory renamed/moved | **yes** | Path in `.desktop` file is now invalid |
-| `.desktop` filename changed | **yes** | Old file remains, new one not created |
+| `.desktop` filename changed | **yes**, unless the old stem is in `replaces` | Old file remains, new one not created |
 | New entry points added | **yes** | New shortcuts don't exist yet |
 | Icon or display name changed | **yes** | Stored in `.desktop` file |
 | New dependencies in `requirements.txt` | **yes** | Need `pip install` |

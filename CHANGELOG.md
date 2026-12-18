@@ -7,6 +7,23 @@ Stability for what counts as the public surface.
 
 ## [Unreleased]
 
+### Added
+- `replaces` in the `--advertise` record: the names a tool was installed under
+  before (alias, `.desktop` stem, skill name). Installing the record retires what
+  the installer made under them: the alias and the shortcut go, an autostart
+  entry moves to the new name with its conditions, and the skill targets remove
+  their old copy. A tool installed under a former name counts as installed and
+  in need of an update, so the window, `--update-all` and (where shortcuts are
+  reconciled at login) `--check` finish the move. Removing the tool removes the
+  old names too. See PROTOCOL.md § Renaming a tool.
+- `SkillTarget.retire(tool, old_name)`: optional. A wrapper's skill target sets
+  it to take part in renames. `ToolMetadata.replaces` emits the field.
+
+### Fixed
+- A renamed tool no longer leaves its old alias, shortcut, autostart entry and
+  skill behind, and its new `.desktop` name is no longer offered as a new,
+  uninstalled tool.
+
 ## [1.9.0] - 2026-12-18
 
 ### Added
