@@ -636,12 +636,32 @@ Installs with [cli-tools-kit](https://github.com/Probst1nator/cli-tools-kit):
 ```
 
 The badge is an SVG in this repo, so showing it calls no third-party service.
-Two more things make the claim hold:
+Three more things make the claim hold:
 
 - The GitHub topic `cli-tool-kit` on the repo: an org installer offers every
   public repo of its org that carries it (see § Sources).
 - `assert_advertises` in the tool's own tests (above), so a broken probe fails
   the tool's tests instead of silently dropping it from every installer.
+- `assert_repo_named_after_tool` in the same tests, so the repo keeps its
+  tool's name:
+
+  ```python
+  from cli_tools_kit.testing import assert_repo_named_after_tool
+
+  def test_the_repo_is_named_after_the_tool():
+      assert_repo_named_after_tool("main.py")
+  ```
+
+  An installer lists a repo that is not cloned yet under the repo's name, and
+  an installed tool under the tool's names, so `--apply <name>` and the window
+  mean one tool only when the two agree. The check fails when no name the tool
+  advertises (alias, name, skill, `.desktop` stem, MCP server, plugin) is the
+  repo's name, and when a fresh clone, which lands in a folder named after the
+  repo, would not be found because the script is neither `main.py` nor
+  `<repo>.py`. The repo's name is `GITHUB_REPOSITORY` in CI, else the `origin`
+  URL: after a rename on GitHub, a clone fails it until
+  `git remote set-url origin <new URL>`. A repo of several tools has no one
+  name to match and passes.
 
 ## Tests
 

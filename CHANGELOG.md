@@ -19,6 +19,10 @@ Stability for what counts as the public surface.
 - `SkillTarget.retire(tool, old_name)`: optional. A wrapper's skill target sets
   it to take part in renames. `ToolMetadata.replaces` emits the field.
 - `testing.validate_advertise` checks `replaces`: a list of single names.
+- `testing.assert_repo_named_after_tool` (and `repo_name_errors`, `repo_name`):
+  fails a tool's tests when its repo is not named after the tool, or when a
+  fresh clone would not be found because the script is neither `main.py` nor
+  `<repo>.py`. README § Showing that a tool works with the kit.
 
 ### Fixed
 - A renamed tool no longer leaves its old alias, shortcut, autostart entry and
