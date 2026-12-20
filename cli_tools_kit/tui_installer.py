@@ -399,8 +399,13 @@ def _former_skills(target: SkillTarget, tool: ToolEntry) -> List[str]:
             former = tool._replace(skill_name=_checked_skill_name(old))
             # ~/.claude/skills/<old> counts only when it names itself <old>:
             # a skill of that name someone else wrote is no former copy.
+            # opencode retires only its own copy, so only that one counts;
+            # a copy in the shared directories is the claude target's.
             if target.key == "claude":
                 there = gi.former_skill_installed(tool, old)
+            elif target.key == "opencode":
+                there = (os.path.isfile(os.path.join(_opencode_own_dir(former), "SKILL.md"))
+                         and _opencode_owned(former))
             else:
                 there = target.installed(former)
             if there:
