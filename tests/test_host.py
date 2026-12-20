@@ -8,6 +8,7 @@ machine or the ``winreg`` module.
 from __future__ import annotations
 
 import os
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -322,3 +323,37 @@ def test_symbol_falls_back_to_ascii_where_the_stream_cannot_encode_it() -> None:
     utf8 = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
     assert host.symbol("✓", "x", cp1252) == "x"
     assert host.symbol("✓", "x", utf8) == "✓"
+
+
+def test_write_shortcut_tries_once_more_after_a_failed_call(tmp_path, monkeypatch):
+    lnk = tmp_path / "menu" / "tool.lnk"
+    calls = []
+
+    def fake_run(cmd, **kwargs):
+        calls.append(cmd)
+        if len(calls) == 1:
+            return subprocess.CompletedProcess(cmd, 1)
+        lnk.write_bytes(b"L")
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(host.subprocess, "run", fake_run)
+    assert host.write_shortcut(str(lnk), "python.exe", '"main.py"')
+    assert len(calls) == 2
+
+
+def test_write_shortcut_fails_when_powershell_says_yes_but_writes_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(host.subprocess, "run",
+                        lambda cmd, **kwargs: subprocess.CompletedProcess(cmd, 0))
+    assert not host.write_shortcut(str(tmp_path / "tool.lnk"), "python.exe")
+
+
+def test_write_shortcut_gives_up_at_once_without_powershell(tmp_path, monkeypatch):
+    calls = []
+
+    def missing(cmd, **kwargs):
+        calls.append(cmd)
+        raise FileNotFoundError("powershell")
+
+    monkeypatch.setattr(host.subprocess, "run", missing)
+    assert not host.write_shortcut(str(tmp_path / "tool.lnk"), "python.exe")
+    assert len(calls) == 1

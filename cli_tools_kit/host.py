@@ -321,14 +321,21 @@ def write_shortcut(lnk_path: str, target: str, args: str = "",
     script.append("$l.WindowStyle = 1")
     script.append("$l.Save()")
 
-    try:
-        result = subprocess.run(
-            ["powershell", "-NoProfile", "-NonInteractive", "-Command", "; ".join(script)],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30,
-        )
-        return result.returncode == 0
-    except Exception:
-        return False
+    # A cold PowerShell start or a COM hiccup fails now and then (seen on CI
+    # runners), so a failed write is tried once more before it counts.
+    for _ in range(2):
+        try:
+            result = subprocess.run(
+                ["powershell", "-NoProfile", "-NonInteractive", "-Command", "; ".join(script)],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60,
+            )
+        except FileNotFoundError:
+            return False   # no PowerShell: another try does not help
+        except Exception:
+            continue
+        if result.returncode == 0 and os.path.isfile(lnk_path):
+            return True
+    return False
 
 
 def shortcut_arguments(lnk_path: str) -> Optional[str]:
