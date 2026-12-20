@@ -7,6 +7,15 @@ Stability for what counts as the public surface.
 
 ## [Unreleased]
 
+## [1.10.1] - 2026-12-20
+
+### Fixed
+- Windows: a failed Start Menu shortcut write is tried once more, and counts
+  only when the `.lnk` exists. A cold PowerShell start sometimes left a GUI
+  tool without its shortcut while the install reported success.
+
+1.10.0 was tagged but not published, because its release run hit this bug.
+
 ## [1.10.0] - 2026-12-20
 
 ### Added
