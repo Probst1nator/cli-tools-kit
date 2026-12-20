@@ -394,8 +394,8 @@ Directories starting with `_` or `.` are skipped.
 With `discovery_roots` — several repos, each shaped as its authors liked — the
 default is a wider walk of every root. A directory is a tool when it holds
 `requirements.txt` next to `main.py` or `<dirname>.py` with dashes written as
-underscores, which is how a one-tool repo names its script (`manim-kit` ships
-`manim_kit.py`). The root itself counts, so such a repo is one tool. The walk
+underscores, which is how a one-tool repo names its script (`plot-kit` ships
+`plot_kit.py`). The root itself counts, so such a repo is one tool. The walk
 goes four levels deep at most and never enters `.venv`, `venv`, `.git`,
 `node_modules`, `__pycache__`, `out`, `cache`, `build`, `dist`, `archive`, a
 name starting with `vendor`, or a dot directory. Pass `prune=[...]` to add more
@@ -456,8 +456,8 @@ name = "acme/lab"
 url = "https://github.com/acme/lab-tools"     # cloned into <root>/acme/lab
 
 [[source]]
-name = "manim-kit"
-url = "https://github.com/AutomatedAlchemy/manim-kit"
+name = "plot-kit"
+url = "https://github.com/acme/plot-kit"
 ```
 
 An entry may name a GitHub organisation instead of one repo. The installer lists
@@ -466,10 +466,10 @@ source, so a new tool in the org appears without anyone editing this file:
 
 ```toml
 [[source]]
-org     = "AutomatedAlchemy"
+org     = "acme"
 topic   = "cli-tool-kit"                  # the default when omitted
-exclude = ["alchemy-installer"]           # repo names to skip
-include = ["manim-kit"]                   # allowlist; wins over exclude
+exclude = ["acme-installer"]              # repo names to skip
+include = ["plot-kit"]                    # allowlist; wins over exclude
 ```
 
 The topic decides what is offered. A listed repo is not cloned and its code is
@@ -674,21 +674,6 @@ pytest                # xvfb-run -a pytest on a host without a display
 CI runs the same on Linux and Windows for Python 3.10 to 3.13, plus an
 install from the built wheel. The GUI smoke test skips where tkinter or a
 display is missing.
-
-## Used by
-
-Consumers, each a self-installing tool that answers `--advertise`:
-
-- [`studon-kit`](https://github.com/Probst1nator/studon-kit) — `ToolInstaller` + `CronInstaller` + a Claude Code skill; renamed from `studon-client` with `replaces`
-- [`BlogGen`](https://github.com/AutomatedAlchemy/BlogGen) — install machinery falls back gracefully when the kit is absent
-- [`openstudy`](https://github.com/AutomatedAlchemy/study) — same pattern
-- [`fau-agents`](https://github.com/AutomatedAlchemy/fau-agents) — two commands from one repo
-- [`manim-kit`](https://github.com/AutomatedAlchemy/manim-kit) — reports `skill_status`
-- [`docs-kit`](https://github.com/Probst1nator/docs-kit) — a command and a skill
-
-Two parent installers built on `gui_installer` are private (a `tools_*/<tool>/main.py`
-monorepo and a flat tree bootstrapped from a `repos.json` cache); a third walks a
-lab-tools tree and gives each tool its own venv.
 
 ## License
 
