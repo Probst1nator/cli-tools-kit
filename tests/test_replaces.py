@@ -20,6 +20,17 @@ POSIX_ONLY = pytest.mark.skipif(os.name == "nt", reason="aliases, .desktop files
                                 "autostart symlink are the Linux artifacts")
 
 
+@pytest.fixture(autouse=True)
+def no_desktop_database(tmp_path_factory: pytest.TempPathFactory,
+                        monkeypatch: pytest.MonkeyPatch) -> None:
+    """update-desktop-database would add mimeinfo.cache to the sandbox's shortcut folder."""
+    bin_dir = tmp_path_factory.mktemp("bin")
+    stub = bin_dir / "update-desktop-database"
+    stub.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    stub.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ.get('PATH', '')}")
+
+
 def _tools(gi) -> dict:
     return {t.alias or os.path.splitext(t.desktop_file)[0]: t
             for t in gi.discover_tools(run_pre=False)}
@@ -206,6 +217,34 @@ def test_a_skill_that_only_shares_the_old_name_is_left_alone(engine, fake_tree: 
     assert theirs.exists()
     ok, msg = engine.retire_skill(tool, "skilltool")
     assert not ok and "left as it is" in msg and theirs.exists()
+
+
+def test_the_opencode_target_retires_its_own_old_copy(engine, fake_tree: Path,
+                                                      sandbox_home: Path) -> None:
+    from cli_tools_kit import tui_installer
+    target = tui_installer.with_replaces(tui_installer.opencode_target())
+    ok, out = target.install(_tools(engine)["skilltool"])
+    assert ok and "copied the skill" in out, out
+    tool = _renamed_skilltool(engine, fake_tree)
+    old_own = Path(tui_installer._opencode_own_dir(tool._replace(skill_name="skilltool")))
+    assert old_own.is_dir() and target.installed(tool) and target.stale(tool)
+
+    ok, out = target.install(tool)
+    assert ok, out
+    assert not old_own.exists()
+    assert "skilltool" not in tui_installer._opencode_marks()
+    assert target.installed(tool) and not target.stale(tool)
+
+
+def test_the_opencode_target_ignores_an_old_copy_in_the_shared_dirs(
+        engine, fake_tree: Path, sandbox_home: Path) -> None:
+    from cli_tools_kit import tui_installer
+    shared = _skill(sandbox_home, "skilltool", "skilltool")
+    tool = _renamed_skilltool(engine, fake_tree)
+    target = tui_installer.with_replaces(tui_installer.opencode_target())
+    assert tui_installer._former_skills(target, tool) == []
+    assert not target.installed(tool)
+    assert shared.exists()
 
 
 def test_a_wrapper_target_without_retire_is_unchanged(engine) -> None:
