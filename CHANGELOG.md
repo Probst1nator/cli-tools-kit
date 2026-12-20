@@ -7,7 +7,7 @@ Stability for what counts as the public surface.
 
 ## [Unreleased]
 
-## [1.10.0] - 2026-12-19
+## [1.10.0] - 2026-12-20
 
 ### Added
 - `replaces` in the `--advertise` record: the names a tool was installed under

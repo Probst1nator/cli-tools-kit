@@ -681,7 +681,7 @@ Consumers, each a self-installing tool that answers `--advertise`:
 
 - [`studon-kit`](https://github.com/Probst1nator/studon-kit) — `ToolInstaller` + `CronInstaller` + a Claude Code skill; renamed from `studon-client` with `replaces`
 - [`BlogGen`](https://github.com/AutomatedAlchemy/BlogGen) — install machinery falls back gracefully when the kit is absent
-- [`openstudy`](https://github.com/AutomatedAlchemy/openstudy) — same pattern
+- [`openstudy`](https://github.com/AutomatedAlchemy/study) — same pattern
 - [`fau-agents`](https://github.com/AutomatedAlchemy/fau-agents) — two commands from one repo
 - [`manim-kit`](https://github.com/AutomatedAlchemy/manim-kit) — reports `skill_status`
 - [`docs-kit`](https://github.com/Probst1nator/docs-kit) — a command and a skill
