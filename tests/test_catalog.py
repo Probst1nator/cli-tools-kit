@@ -33,6 +33,7 @@ def rows(engine, monkeypatch: pytest.MonkeyPatch):
     """Hand search() these rows instead of scanning a tree."""
     monkeypatch.setattr(state, "REPOS", None)
     monkeypatch.setattr(state, "SKILL_TARGETS", [])
+    monkeypatch.setattr(state, "ENTRY_SCRIPT", "/srv/tools/installer.py")
 
     def give(*tools: ToolEntry) -> None:
         def discover(run_pre: bool = True):
@@ -84,6 +85,59 @@ def test_ranking(rows, query: str, first: str) -> None:
 def test_a_name_counts_more_than_a_description(rows) -> None:
     rows(_row("alpha", "Records audio"), _row("audio", "Plays a file"))
     assert _aliases_of(catalog.search("audio")) == ["audio", "alpha"]
+
+
+@pytest.mark.parametrize("query", ["format", "thermal", "android", "youtube"])
+def test_a_stop_word_in_a_description_is_no_match(rows, query: str) -> None:
+    rows(_row("backup", "Make a copy for the files and folders you can use"))
+    assert catalog.search(query)["matched"] == 0
+
+
+def test_a_rare_word_counts_more_than_a_common_one(rows) -> None:
+    rows(_row("first", "audio"), _row("second", "audio"), _row("third", "audio"),
+         _row("fourth", "subtitles"))
+    assert _aliases_of(catalog.search("audio subtitles"))[0] == "fourth"
+
+
+@pytest.mark.parametrize("windows", [False, True])
+def test_a_command_with_control_characters_or_too_long_is_not_shown(
+        rows, monkeypatch: pytest.MonkeyPatch, windows: bool) -> None:
+    monkeypatch.setattr(host, "IS_WINDOWS", windows)
+    monkeypatch.setattr(install, "_load_aliases", lambda: {})
+    rows(_row("ctrl", "noise", args=["a\n\x1b[31m"]),
+         _row("long", "noise", args=["x" * catalog.COMMAND_MAX]))
+    result = catalog.search("noise")
+    assert [hit["run"] for hit in result["hits"]] == [None, None]
+    assert "  run " not in catalog.as_text(result)
+
+
+@pytest.mark.parametrize("arg, quoted", [
+    ("C:\\R&D\\installer.py", '"C:\\R&D\\installer.py"'),
+    ("plain", '"plain"'),
+    ("C:\\dir\\", '"C:\\dir\\\\"'),
+    ("two words", '"two words"'),
+    ('say"x', '"say\\"x"'),
+    ("", '""'),
+])
+def test_windows_quotes_every_argument(arg: str, quoted: str) -> None:
+    assert catalog._quote(arg) == quoted
+
+
+def test_a_record_with_fields_of_the_wrong_type(tmp_path: Path, engine) -> None:
+    script = tmp_path / "bad.py"
+    script.write_text(
+        "import json\nprint(json.dumps([{'name': 5, 'alias': ['x'], 'desktop_file': None, "
+        "'skill_name': ['a'], 'tags': ['CLI']}]))\n", encoding="utf-8")
+    [tool] = discovery.get_metadata_native(str(script), "")
+    assert (tool.name, tool.alias, tool.desktop_file, tool.skill_name) == \
+        ("Unknown", "", "unknown.desktop", "")
+
+
+def test_a_long_skill_md_value_is_cut_while_reading(tmp_path: Path) -> None:
+    path = tmp_path / "SKILL.md"
+    path.write_text("---\ndescription: >\n" + ("  word\n" * 100_000) + "---\n",
+                    encoding="utf-8")
+    assert len(install.skill_md_field(str(path), "description")) < 2 * install.SKILL_FIELD_MAX
 
 
 @pytest.mark.parametrize("query", ["", "   ", "a tool for the", "zzzznothing"])
@@ -209,6 +263,71 @@ def test_as_text(rows, monkeypatch: pytest.MonkeyPatch) -> None:
     cut = catalog.as_text(catalog.search())
     assert cut.splitlines() == [
         "2 tools ([x] installed, [?] unknown), the first 1", "[ ] alpha: Records audio"]
+
+
+def test_without_a_wrapper_the_printed_install_command_runs(tmp_path: Path,
+                                                            sandbox_home: Path) -> None:
+    """``python3 -m cli_tools_kit install FILE``: the module cannot be run by path."""
+    tree, folder, root = tmp_path / "tree", tmp_path / "org", tmp_path / "root"
+    (tree / "greeter").mkdir(parents=True)
+    folder.mkdir()
+    (tree / "greeter" / "requirements.txt").write_text("", encoding="utf-8")
+    (tree / "greeter" / "main.py").write_text(
+        "import json\nprint(json.dumps([{'name': 'Greeter', 'desktop_file': 'greeter.desktop', "
+        "'tags': ['CLI'], 'alias': 'greeter', 'desc': 'greets'}]))\n", encoding="utf-8")
+    config = folder / "installer.toml"
+    config.write_text(f"[[source]]\nname = \"tree\"\npath = '{tree}'\n", encoding="utf-8")
+    kit = str(Path(catalog.__file__).resolve().parent.parent)
+    env = dict(os.environ, PYTHONPATH=kit, TOOLS_INSTALLER_SKIP_DEPS="1")
+
+    def run(argv: list) -> subprocess.CompletedProcess:
+        return subprocess.run(argv, cwd=tmp_path, env=env, capture_output=True, text=True,
+                              timeout=180)
+
+    found = run([sys.executable, "-m", "cli_tools_kit", "install", str(config),
+                 "--root", str(root), "--search", "greets", "--json"])
+    assert found.returncode == 0, found.stderr
+    command = json.loads(found.stdout)["hits"][0]["install"]
+    words = command_words(command)
+    assert words[1:5] == ["-m", "cli_tools_kit", "install", str(config)]
+    installed = run(words)
+    assert installed.returncode == 0, installed.stdout + installed.stderr
+    assert "Done: 1 installed." in installed.stdout
+
+
+def test_no_install_command_for_the_bare_engine(rows, monkeypatch: pytest.MonkeyPatch) -> None:
+    rows(_row("alpha", "Records audio"))
+    monkeypatch.setattr(state, "ENTRY_SCRIPT",
+                        os.path.join(os.path.dirname(catalog.__file__), "gui_installer.py"))
+    result = catalog.search("audio")
+    assert result["hits"][0]["install"] is None
+    assert "  install " not in catalog.as_text(result)
+
+
+def test_a_search_leaves_stdin_to_nobody(tmp_path: Path, sandbox_home: Path) -> None:
+    """A probe that reads stdin must not wait for the caller's open pipe."""
+    tree = tmp_path / "tree"
+    (tree / "reader").mkdir(parents=True)
+    (tree / "reader" / "requirements.txt").write_text("", encoding="utf-8")
+    (tree / "reader" / "main.py").write_text(
+        "import json, sys\nsys.stdin.read()\nprint(json.dumps([{'name': 'Reader', "
+        "'desktop_file': 'reader.desktop', 'tags': ['CLI'], 'alias': 'reader'}]))\n",
+        encoding="utf-8")
+    config = tmp_path / "installer.toml"
+    config.write_text(f"[[source]]\nname = \"tree\"\npath = '{tree}'\n", encoding="utf-8")
+    kit = str(Path(catalog.__file__).resolve().parent.parent)
+    process = subprocess.Popen(
+        [sys.executable, "-m", "cli_tools_kit", "install", str(config),
+         "--root", str(tmp_path / "root"), "--search", "--json"],
+        cwd=tmp_path, env=dict(os.environ, PYTHONPATH=kit), stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    try:
+        process.wait(timeout=90)   # stdin stays open the whole time
+        assert json.loads(process.stdout.read())["total"] == 1
+    finally:
+        process.kill()
+        process.stdin.close()
+        process.stdout.close()
 
 
 # --- nothing goes out -----------------------------------------------------------

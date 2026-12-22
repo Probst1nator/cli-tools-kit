@@ -139,6 +139,12 @@ def get_metadata_native(file_path: str, category: str) -> List[ToolEntry]:
                     else:
                         tags = ["GUI", "Icon"]
 
+                # The fields that are used as strings: one of another type
+                # counts as not advertised, so it cannot break a list or search.
+                item = {k: v for k, v in item.items()
+                        if k not in ("name", "alias", "desktop_file", "skill_name")
+                        or isinstance(v, str)}
+
                 # Alias is required if no Icon tag, except for a plugin row,
                 # which installs neither a shortcut nor an alias.
                 has_icon = "Icon" in tags

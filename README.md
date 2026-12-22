@@ -348,7 +348,7 @@ wrapper's own skill target looks like this:
 from cli_tools_kit.tui_installer import SkillTarget, claude_target
 
 session = SkillTarget(
-    key="fauclaude", label="fauclaude session plugin",
+    key="session", label="Session plugin",
     installed=lambda tool: ...,          # bool
     install=lambda tool: (True, "..."),  # (ok, output)
     uninstall=lambda tool: (True, ""),
@@ -363,7 +363,7 @@ Without any screen, `--apply NAMES` installs the named tools (aliases, or
 when it sets a machine up from a pasted prompt:
 
 ```bash
-./installer.py --apply xrdlab,cifsearch --skill-target claude,fauclaude
+./installer.py --apply plot-kit,csv-tools --skill-target claude,session
 ```
 
 `--mcp-target KEYS` (`claude`, `opencode`) also registers the named tools' MCP
@@ -403,7 +403,11 @@ claude mcp add --scope user acme-tools -- python3 /abs/path/installer.py --mcp
 
 A tool can also offer it as its MCP server with `mcp_name` and `mcp_command`
 (see PROTOCOL.md). With a sources file, the root has to be known: it is either
-stored in `installer.local.toml` or given with `--root DIR` in the command.
+stored in `installer.local.toml` or given with `--root DIR` in the command. A
+wrapper that calls `run()` itself has to pass `root_dir` or `discovery_roots`.
+Names and descriptions in an answer are the tool authors' text, not checked by
+the installer. On Windows the printed commands work in cmd.exe and Git Bash;
+PowerShell needs `& ` in front.
 
 The screen calls the engine's `install_tool` / `remove_tool` / skill functions
 by name at run time, so a wrapper that replaced them (to run each tool in its

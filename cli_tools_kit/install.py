@@ -343,14 +343,18 @@ def _retire_after(tool: discovery.ToolEntry, ok: bool, out: str) -> Tuple[bool, 
     return done, "\n".join(part for part in (out, retired) if part)
 
 
+SKILL_FIELD_MAX = 4000   # characters of a folded value after which reading stops
+
+
 def skill_md_field(path: str, field: str) -> Optional[str]:
     """One field of a SKILL.md's front matter as one line, or None without it."""
     try:
         with open(path, "r", encoding="utf-8") as fh:
-            if fh.readline().strip() != "---":
+            read = lambda: fh.readline(65536)   # noqa: E731 - a line can be huge
+            if read().strip() != "---":
                 return None
-            value = None
-            for line in fh:
+            value, size = None, 0
+            for line in iter(read, ""):
                 if line.strip() == "---":
                     break
                 if value is None:
@@ -358,6 +362,9 @@ def skill_md_field(path: str, field: str) -> Optional[str]:
                         value = [line.split(":", 1)[1].strip()]
                 elif line[:1] in (" ", "\t") or not line.strip():
                     value.append(line.strip())   # a folded or block value goes on
+                    size += len(line)
+                    if size > SKILL_FIELD_MAX:
+                        break
                 else:
                     break
     except (OSError, UnicodeDecodeError):

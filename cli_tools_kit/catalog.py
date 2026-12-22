@@ -25,6 +25,8 @@ SKILL_TEXT_MAX = 2000  # characters of a SKILL.md description that are searched
 LIST_MAX = 300        # rows in the whole list
 LIMIT_MAX = 50
 QUERY_MAX = 500       # characters of a query that are read
+COMMAND_MAX = 2000    # a longer run or install command is not shown
+_PACKAGE = os.path.dirname(os.path.abspath(__file__))
 NOT_CHECKED = "listed on GitHub, not checked"
 
 # Words that say nothing about a tool; without them "a tool for the X" ranks by X.
@@ -43,9 +45,11 @@ def _words(text: str) -> List[str]:
     return re.findall(r"[^\W_]+", text)
 
 
+_STOP_WORDS = frozenset(w for s in _STOP for w in _words(s))
+
+
 def _query_words(query: str) -> List[str]:
-    stop = {w for s in _STOP for w in _words(s)}
-    return [w for w in dict.fromkeys(_words(query[:QUERY_MAX])) if w not in stop]
+    return [w for w in dict.fromkeys(_words(query[:QUERY_MAX])) if w not in _STOP_WORDS]
 
 
 def _match(word: str, words: frozenset) -> float:
@@ -63,7 +67,7 @@ def _match(word: str, words: frozenset) -> float:
 
 def _rank(query: str, texts: List[Dict[str, str]]) -> List[int]:
     """Indexes of the *texts* that match *query*, best first; ties keep their order."""
-    fields = [{f: frozenset(_words(t[f])) for f, _ in _WEIGHTS} for t in texts]
+    fields = [{f: frozenset(_words(t[f])) - _STOP_WORDS for f, _ in _WEIGHTS} for t in texts]
     scores = [0.0] * len(texts)
     for word in _query_words(query):
         hits = [max(w * _match(word, f[name]) for name, w in _WEIGHTS) for f in fields]
@@ -85,9 +89,30 @@ def _skill_description(tool: discovery.ToolEntry) -> str:
     return ""
 
 
-def _command(argv: List[str]) -> str:
+def _quote(arg: str) -> str:
+    """One argument in double quotes, which cmd.exe and Git Bash both keep as it is.
+
+    Unquoted, Git Bash eats the backslashes of a path and cmd.exe splits at "&".
+    """
+    quoted = subprocess.list2cmdline([arg])
+    if quoted.startswith('"'):
+        return quoted
+    if '"' in arg:   # list2cmdline has escaped it; only the outer quotes are missing
+        return f'"{quoted}"'
+    tail = len(arg) - len(arg.rstrip("\\"))   # would escape the closing quote
+    return host._quote_cmd(arg + "\\" * tail)
+
+
+def _shown(command: str) -> Optional[str]:
+    """*command*, or None when it is too long or holds a control character."""
+    if len(command) > COMMAND_MAX or any(unicodedata.category(c)[0] == "C" for c in command):
+        return None
+    return command
+
+
+def _command(argv: List[str]) -> Optional[str]:
     argv = [str(a) for a in argv]
-    return subprocess.list2cmdline(argv) if host.IS_WINDOWS else shlex.join(argv)
+    return _shown(" ".join(map(_quote, argv)) if host.IS_WINDOWS else shlex.join(argv))
 
 
 def _run_command(tool: discovery.ToolEntry) -> Optional[str]:
@@ -96,13 +121,30 @@ def _run_command(tool: discovery.ToolEntry) -> Optional[str]:
     if "Icon" not in tool.tags:
         command = install._load_aliases().get(tool.alias, "")
         if tool.script_path in install.command_words(command):
-            return command
+            return _shown(command)
     args = tool.args if isinstance(tool.args, list) else []   # as advertised, unchecked
     return _command([sys.executable, tool.script_path, *args])
 
 
-def _install_command(tool: discovery.ToolEntry) -> str:
-    argv = [sys.executable, state.ENTRY_SCRIPT]
+def _installer_argv() -> Optional[List[str]]:
+    """What starts this installer again, or None when no command line does.
+
+    A module of this package cannot be run by its path. ``__main__.py`` there
+    means ``python3 -m cli_tools_kit install FILE``.
+    """
+    entry = os.path.abspath(state.ENTRY_SCRIPT)
+    if os.path.dirname(entry) != _PACKAGE:
+        return [sys.executable, state.ENTRY_SCRIPT]
+    config = getattr(state.REPOS, "config", None)
+    if os.path.basename(entry) != "__main__.py" or config is None:
+        return None
+    return [sys.executable, "-m", "cli_tools_kit", "install", str(config)]
+
+
+def _install_command(tool: discovery.ToolEntry) -> Optional[str]:
+    argv = _installer_argv()
+    if argv is None:
+        return None
     if state.REPOS is not None:   # sources.run_installer: the clone root is an argument
         argv += ["--root", str(state.REPOS.root)]
     stem = os.path.splitext(tool.desktop_file)[0]
@@ -200,7 +242,7 @@ def as_text(result: dict, query: str = "") -> str:
             f"{hit['name']} ({hit['alias']})" if hit["alias"] else hit["name"],
             f"  {hit['does']}", f"  {hit['note']}" if "note" in hit else "",
             f"  installed  {where}", f"  run        {hit['run']}" if hit["run"] else "",
-            f"  install    {hit['install']}"])))
+            f"  install    {hit['install']}" if hit["install"] else ""])))
     return "\n\n".join(blocks)
 
 

@@ -1182,6 +1182,7 @@ class _Repos:
         self.dirs: dict = {}            # source name -> directory name under the root
         self.fetched: dict = {}         # repo name -> its directory, picked this session
         self.boundaries: List[Path] = []  # checkouts of the explicit sources
+        self.config: Optional[Path] = None  # the sources file
         self.reload: Callable = lambda: None  # reads the disk again, without network
 
     def refresh_trust(self) -> None:
@@ -1525,6 +1526,7 @@ def run_installer(config_path, argv=None, default_root_name: str = "tools", **ru
     quiet = lambda *_: None  # noqa: E731
     pullable: List[Tuple[str, str]] = []
     repos = _Repos(identity, root)
+    repos.config = config_path
     repos.boundaries = repo_boundaries(sources, root)
     said: set = set()
 

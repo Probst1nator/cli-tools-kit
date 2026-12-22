@@ -21,6 +21,11 @@ Stability for what counts as the public surface.
 ### Changed
 - `--mcp` is no longer accepted as a short form of `--mcp-target`.
 
+### Fixed
+- An `--advertise` record with a `name`, `alias`, `desktop_file` or
+  `skill_name` that is not a string no longer breaks listing or searching; the
+  field counts as not advertised.
+
 ## [1.10.1] - 2026-12-20
 
 ### Fixed

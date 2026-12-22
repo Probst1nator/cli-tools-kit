@@ -754,6 +754,12 @@ def run(*, identity: Optional[InstallerIdentity] = None,
     args; root_dir then defaults to the current working directory.
     """
 
+    # Without a known tree a server would run the tools of whatever project the
+    # agent was started in.
+    if "--mcp" in sys.argv[1:] and root_dir is None and discovery_roots is None:
+        print("--mcp needs root_dir in run()", file=sys.stderr)
+        raise SystemExit(2)
+
     # Identity first: it sets the whole namespace, and the individual name
     # kwargs below still win so a wrapper can override one of them.
     if identity is not None:

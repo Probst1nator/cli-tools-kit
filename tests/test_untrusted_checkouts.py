@@ -245,7 +245,7 @@ def test_a_listed_repo_pinned_outside_the_root_keeps_a_row_after_a_pick(
     assert ready == [] and [s.path for s in available] == [None]
 
 
-def test_trusting_a_nested_repo_does_not_trust_its_sibling(tmp_path, monkeypatch,
+def test_trusting_a_nested_repo_does_not_trust_its_sibling(tmp_path, sandbox_home, monkeypatch,
                                                            engine_state) -> None:
     real = tmp_path / "real"
     marks = tmp_path / "marks"
@@ -265,7 +265,7 @@ def test_trusting_a_nested_repo_does_not_trust_its_sibling(tmp_path, monkeypatch
 
 
 def test_trusting_a_nested_source_does_not_trust_the_folder_above_it(
-        tmp_path, monkeypatch, engine_state) -> None:
+        tmp_path, sandbox_home, monkeypatch, engine_state) -> None:
     real = tmp_path / "real"
     marks = tmp_path / "marks"
     marks.mkdir()
