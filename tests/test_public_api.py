@@ -10,6 +10,7 @@ breaks; bump the major version or put the name back.
 from __future__ import annotations
 
 import inspect
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -98,9 +99,11 @@ def test_grouping_side() -> None:
     "--list", "--apply", "--skill-target", "--mcp-target", "--refresh", "--update-all", "--upgrade", "--install",
     "--uninstall", "--cleanup", "--check", "--tui", "--gui",
     "--enable-autostart-check", "--disable-autostart-check",
+    "--search", "--json", "--mcp",
 ])
 def test_cli_flags(flag: str, installer_help: str) -> None:
-    assert flag in installer_help
+    # Whole flags: "--mcp" is also the start of "--mcp-target".
+    assert re.search(re.escape(flag) + r"(?![\w-])", installer_help)
 
 
 @pytest.fixture(scope="module")

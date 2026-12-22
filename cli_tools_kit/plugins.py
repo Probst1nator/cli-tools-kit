@@ -184,6 +184,21 @@ def is_enabled(plugin_id: str, config_dir: str = "") -> bool:
                for p in _user_entries(config_dir))
 
 
+def cached_enabled(plugin_id: str, config_dir: str = "") -> Optional[bool]:
+    """:func:`is_enabled` without starting ``claude``, which goes online.
+
+    None when no listing is cached that still matches Claude Code's files.
+    """
+    if not os.path.isfile(os.path.join(_config_dir(config_dir), "plugins",
+                                       "installed_plugins.json")):
+        return False
+    listing = _load_listing(config_dir, _signature(config_dir))
+    if listing is None:
+        return None
+    return any(isinstance(p, dict) and p.get("scope") == "user" and p.get("id") == plugin_id
+               and bool(p.get("enabled")) for p in listing)
+
+
 def _siblings(plugin_id: str, config_dir: str) -> List[str]:
     """Other enabled user-scope plugins with the same name as *plugin_id*."""
     name = plugin_id.split("@", 1)[0]

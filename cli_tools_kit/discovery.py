@@ -115,7 +115,7 @@ def get_metadata_native(file_path: str, category: str) -> List[ToolEntry]:
         result = subprocess.run(
             [sys.executable, file_path, "--advertise"],
             capture_output=True, encoding="utf-8", errors="replace", timeout=5,
-            env=host.child_env(),
+            stdin=subprocess.DEVNULL, env=host.child_env(),
         )
         if result.returncode == 0:
             data = json.loads(result.stdout)

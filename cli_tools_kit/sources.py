@@ -73,6 +73,7 @@ or, for a wrapper that just wants the installer:
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
 import os
@@ -1181,6 +1182,7 @@ class _Repos:
         self.dirs: dict = {}            # source name -> directory name under the root
         self.fetched: dict = {}         # repo name -> its directory, picked this session
         self.boundaries: List[Path] = []  # checkouts of the explicit sources
+        self.reload: Callable = lambda: None  # reads the disk again, without network
 
     def refresh_trust(self) -> None:
         self.trusted = (installed_repos(self.root, self.identity, self.boundaries)
@@ -1331,8 +1333,14 @@ def default_root(name: str = "tools") -> str:
 HEADLESS_FLAGS = ("--list", "--check", "--apply")
 
 
+def _is_search(argv: Sequence[str]) -> bool:
+    """``--search`` or ``--mcp``: a run that only reads."""
+    return any(arg in ("--search", "--mcp") or arg.startswith("--search=") for arg in argv)
+
+
 def _is_headless(argv: Sequence[str]) -> bool:
-    return any(arg in HEADLESS_FLAGS or arg.startswith("--apply=") for arg in argv)
+    return (_is_search(argv)
+            or any(arg in HEADLESS_FLAGS or arg.startswith("--apply=") for arg in argv))
 
 
 def _wants_gui(argv: Sequence[str]) -> bool:
@@ -1416,6 +1424,9 @@ def _resolve_root(config_path: Path, root_arg: Optional[str], argv: Sequence[str
         return stored
 
     default = default_root(default_root_name)
+    if "--mcp" in argv:   # started in any directory, so a default would be a wrong guess
+        print("no tools directory chosen yet; pass --root DIR", file=sys.stderr)
+        raise SystemExit(2)
     if _is_headless(argv):
         log(f"root: {default} (pass --root to change)")
         return default
@@ -1440,10 +1451,10 @@ def run_installer(config_path, argv=None, default_root_name: str = "tools", **ru
     """Read a sources file, wire the engine to it, and run the installer.
 
     ``--root DIR`` is taken from ``argv`` (``sys.argv[1:]`` by default) and the
-    rest is left to the engine, so ``--list``, ``--apply``, ``--skill-target``,
-    ``--check``, ``--tui`` and ``--gui`` keep working. ``--refresh`` stays the
-    engine's flag: it reaches the pre-discovery hook, which then pulls every
-    clone.
+    rest is left to the engine, so ``--list``, ``--search``, ``--mcp``,
+    ``--apply``, ``--skill-target``, ``--check``, ``--tui`` and ``--gui`` keep
+    working. ``--refresh`` stays the engine's flag: it reaches the pre-discovery
+    hook, which then pulls every clone.
 
     The root is ``--root`` if given, else the ``root`` of
     ``installer.local.toml``, else the user's answer to a question, else — on a
@@ -1454,6 +1465,10 @@ def run_installer(config_path, argv=None, default_root_name: str = "tools", **ru
     engine skips it on the ``--check`` path, so that check stays network-free
     and sees whatever is already on disk. It never clones a repo from an org
     listing: that is an "available" row (``repos``) until the user picks it.
+
+    ``--search`` and ``--mcp`` only read: they create no root directory and
+    write no answer. ``--mcp`` also needs a root that is already known (``--root``
+    or the local file) and exits with status 2 without one.
 
     An ``org`` entry in the sources file is expanded into one source per
     topic-tagged repo before resolution, using the identity's cache directory
@@ -1482,12 +1497,20 @@ def run_installer(config_path, argv=None, default_root_name: str = "tools", **ru
     argv, root_arg = _take_root(argv)
     sys.argv = [sys.argv[0]] + argv
 
-    root = _resolve_root(config_path, root_arg, argv, default_root_name)
-    try:
-        os.makedirs(root, exist_ok=True)
-    except OSError as exc:
-        print(f"{root}: not created ({exc})")
-    sources = load_sources(config_path)
+    if "--mcp" in argv:
+        from .mcp_catalog import claim_stdio  # noqa: PLC0415 — before the first print
+        claim_stdio()
+    # A search's stdout is its answer: what is said on the way goes to stderr.
+    aside = (contextlib.redirect_stdout(sys.stderr) if _is_search(argv)
+             else contextlib.nullcontext())
+    with aside:
+        root = _resolve_root(config_path, root_arg, argv, default_root_name)
+        if not _is_search(argv):   # a search creates nothing, wherever it is started
+            try:
+                os.makedirs(root, exist_ok=True)
+            except OSError as exc:
+                print(f"{root}: not created ({exc})")
+        sources = load_sources(config_path)
     from .identity import LEGACY_IDENTITY  # noqa: PLC0415 — keeps the import graph flat
     identity = run_kwargs.get("identity") or LEGACY_IDENTITY
     cache_dir = identity.cache_path
@@ -1528,7 +1551,12 @@ def run_installer(config_path, argv=None, default_root_name: str = "tools", **ru
         return [str(p) for p in paths], found
 
     roots = repos.roots
-    roots[:], pullable[:] = resolve(False, False, quiet)
+
+    def reload():
+        roots[:], pullable[:] = resolve(False, False, quiet)
+
+    reload()
+    repos.reload = reload
 
     def pre_discovery(refresh):
         roots[:], pullable[:] = resolve(refresh, True, print)

@@ -274,3 +274,19 @@ def test_the_login_check_never_starts_claude(engine, fake_claude, monkeypatch):
         raise AssertionError("the login check started claude")
     monkeypatch.setattr(plugins, "_claude", no_claude)
     assert engine.cli_check() == 0
+
+
+def test_cached_enabled_reads_only_the_saved_listing(fake_claude, sandbox_home, monkeypatch):
+    seed, calls = fake_claude
+    assert plugins.cached_enabled("clawd@clawd") is False      # no plugin file
+    seed([{"id": "clawd@clawd", "scope": "user", "enabled": True}])
+    assert plugins.cached_enabled("clawd@clawd") is None       # nothing cached
+    assert calls() == []
+    assert plugins.is_enabled("clawd@clawd")
+    monkeypatch.setattr(plugins, "_cache", {})                 # a new process
+    assert plugins.cached_enabled("clawd@clawd") is True
+    assert plugins.cached_enabled("other@clawd") is False
+    seed([{"id": "clawd@clawd", "scope": "user", "enabled": False}])
+    monkeypatch.setattr(plugins, "_cache", {})
+    assert plugins.cached_enabled("clawd@clawd") is None       # the file changed
+    assert len(calls()) == 1

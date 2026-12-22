@@ -343,21 +343,35 @@ def _retire_after(tool: discovery.ToolEntry, ok: bool, out: str) -> Tuple[bool, 
     return done, "\n".join(part for part in (out, retired) if part)
 
 
-def _skill_md_name(path: str) -> Optional[str]:
-    """The ``name:`` of a SKILL.md's front matter, or None without one."""
+def skill_md_field(path: str, field: str) -> Optional[str]:
+    """One field of a SKILL.md's front matter as one line, or None without it."""
     try:
         with open(path, "r", encoding="utf-8") as fh:
             if fh.readline().strip() != "---":
                 return None
+            value = None
             for line in fh:
-                line = line.strip()
-                if line == "---":
-                    return None
-                if line.startswith("name:"):
-                    return line.split(":", 1)[1].strip().strip("'\"")
+                if line.strip() == "---":
+                    break
+                if value is None:
+                    if line.startswith(f"{field}:"):
+                        value = [line.split(":", 1)[1].strip()]
+                elif line[:1] in (" ", "\t") or not line.strip():
+                    value.append(line.strip())   # a folded or block value goes on
+                else:
+                    break
     except (OSError, UnicodeDecodeError):
         return None
-    return None
+    if value is None:
+        return None
+    if value[0] in ("|", ">", "|-", ">-", "|+", ">+"):
+        value = value[1:]
+    return " ".join(part for part in value if part).strip("'\"")
+
+
+def _skill_md_name(path: str) -> Optional[str]:
+    """The ``name:`` of a SKILL.md's front matter, or None without one."""
+    return skill_md_field(path, "name")
 
 
 def former_skill_installed(tool: discovery.ToolEntry, old: str) -> bool:

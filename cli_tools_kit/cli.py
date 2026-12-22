@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import stat
@@ -500,6 +501,13 @@ def main():
     parser.add_argument("--cleanup", action="store_true", help="Find and remove orphaned shortcuts (dry run)")
     parser.add_argument("--yes", "-y", action="store_true", help="With --cleanup: actually remove orphans")
     parser.add_argument("--list", action="store_true", help="List autodetected tools")
+    parser.add_argument("--search", metavar="WORDS", nargs="*",
+                        help="Search the tools by task or name and print how to run or install "
+                             "each hit; without words, one line per tool. No network, no clone.")
+    parser.add_argument("--json", action="store_true", help="With --search: print JSON.")
+    parser.add_argument("--mcp", action="store_true",
+                        help="Serve that search to a coding agent as an MCP server on stdin "
+                             "and stdout.")
     parser.add_argument("--check", action="store_true",
                         help="Headless login check: auto-apply network-free reconciliations, notify for new tools")
     parser.add_argument("--enable-autostart-check", action="store_true",
@@ -540,6 +548,8 @@ def main():
     screen.add_argument("--gui", action="store_true",
                         help="Insist on the tkinter window.")
     args = parser.parse_args()
+    if args.json and args.search is None:
+        parser.error("--json goes with --search")
 
     # The measured runs are new processes with the same arguments; they tell
     # themselves apart from this one by startup_timing.ACTIVE. Each of them
@@ -553,7 +563,8 @@ def main():
             ("--enable-autostart-check", args.enable_autostart_check),
             ("--disable-autostart-check", args.disable_autostart_check),
             ("--upgrade", args.upgrade), ("--refresh", args.refresh),
-            ("--apply", args.apply), ("--tui", args.tui)) if on]
+            ("--apply", args.apply), ("--search", args.search is not None),
+            ("--mcp", args.mcp), ("--tui", args.tui)) if on]
         if actions:
             parser.error(f"--startup-time measures the window; leave out {', '.join(actions)}")
     if args.startup_time and not startup_timing.ACTIVE:
@@ -561,6 +572,18 @@ def main():
 
     if args.refresh:
         state.REFRESH_REPOS = True
+
+    if args.mcp:
+        from . import mcp_catalog
+        sys.exit(mcp_catalog.serve())
+
+    if args.search is not None:
+        from . import catalog
+        query = " ".join(args.search)
+        with contextlib.redirect_stdout(sys.stderr):   # stdout is the answer
+            result = catalog.search(query)
+        print(json.dumps(result) if args.json else catalog.as_text(result, query))
+        return
 
     if args.check:
         sys.exit(cli_check())
