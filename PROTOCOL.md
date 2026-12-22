@@ -394,7 +394,9 @@ ToolMetadata(..., mcp_name="embedding-space",
 Compliant parents show a per-row **MCP** checkbox and register that command
 under that name with each agent harness on the host. The tool needs no MCP
 code and no install flags. Use absolute paths: a harness starts the server
-from any directory. cli-tools-kit has two harnesses built in:
+from any directory. An installer built on cli-tools-kit has such a server of
+its own, `installer.py --mcp` (a read-only tool search), and a tool can register
+it with these two fields. cli-tools-kit has two harnesses built in:
 
 | Harness | Where | How |
 |---|---|---|

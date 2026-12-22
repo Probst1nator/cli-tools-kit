@@ -254,8 +254,8 @@ Keyword-only; every argument defaults to `None`, meaning "leave the default".
 The identity is applied first and these individual names override it, so you can
 take the whole namespace from a slug and still change one thing.
 
-`run()` owns its own `argparse` and consumes `sys.argv`: `--list`, `--check`,
-`--enable-autostart-check`, `--install`, `--update-all`, `--upgrade`, `--cleanup`,
+`run()` owns its own `argparse` and consumes `sys.argv`: `--list`, `--search`,
+`--json`, `--mcp`, `--check`, `--enable-autostart-check`, `--install`, `--update-all`, `--upgrade`, `--cleanup`,
 `--tui`, `--gui`, and a screen when given none of them. A wrapper that needs its own
 subcommands should skip `run()` and call the primitives (`discover_tools`,
 `install_tool`, `remove_tool`, `cli_check`) after applying an identity with
@@ -375,6 +375,36 @@ shows which skill targets have it, by the keys `--skill-target` takes, or "not
 installed"; a tool with an MCP server shows the harnesses it is registered with,
 and a tool with hooks the harnesses that have them.
 
+`--search WORDS` finds tools by task or name. For each hit it prints what the
+tool does, where it is installed, and the commands that run and install it:
+
+```bash
+./installer.py --search plot a csv file
+```
+
+`--json` prints the same as one JSON object. Without words, or when nothing
+matches, the answer lists every tool in one line each. A search clones and
+installs nothing and makes no network call, so a tool of a listed repo you have
+not installed from is found by its listing only, and "unknown" stands where only
+the network could say whether something is installed.
+
+#### Tool search for coding agents
+
+`--mcp` serves the same search as an MCP server on stdin and stdout, with one
+read-only tool, `search_tools`. It runs no tool command and installs nothing:
+the agent gets the commands and runs them with its own shell, under its own
+permissions. Like every start of the installer, a search asks the tools on disk
+for their `--advertise` record. The server is off until you register it, for
+example:
+
+```bash
+claude mcp add --scope user acme-tools -- python3 /abs/path/installer.py --mcp
+```
+
+A tool can also offer it as its MCP server with `mcp_name` and `mcp_command`
+(see PROTOCOL.md). With a sources file, the root has to be known: it is either
+stored in `installer.local.toml` or given with `--root DIR` in the command.
+
 The screen calls the engine's `install_tool` / `remove_tool` / skill functions
 by name at run time, so a wrapper that replaced them (to run each tool in its
 own venv, say) is honoured there too.
@@ -473,7 +503,8 @@ include = ["plot-kit"]                    # allowlist; wins over exclude
 ```
 
 The topic decides what is offered. A listed repo is not cloned and its code is
-not run when the installer starts, on `--list`, `--check` or in the window.
+not run when the installer starts, on `--list`, `--search`, `--mcp`, `--check`
+or in the window.
 Until you install from it, it is a row marked "available", built from the
 listing's own name, description and topics. It is cloned, probed with
 `--advertise` and installed only when you pick that row (window or text screen)
@@ -540,9 +571,11 @@ any `[[source]]` tables already there, so the question is asked once per
 machine; a `root` that file already has is left alone. The directory is created
 if it does not exist, and cancelling the dialog installs nothing.
 
-A headless run never asks: `--list`, `--apply`, `--check`, or a text screen with
-no terminal take the suggestion and print `root: /abs/path (pass --root to
-change)`.
+A headless run never asks: `--list`, `--search`, `--apply`, `--check`, or a text
+screen with no terminal take the suggestion and print `root: /abs/path (pass
+--root to change)`; `--search` prints it on stderr. `--search` creates no
+directory. `--mcp` takes no suggestion and exits with status 2 when no root is
+known.
 
 Cloning is deliberately narrow. Only `https://` URLs are cloned, `ext::` and
 `file://` transports and any hook are switched off for the git call, the clone is
@@ -578,8 +611,8 @@ run_installer(os.path.join(HERE, "installer.toml"),
 ```
 
 `run_installer` takes `--root DIR` for itself and leaves every other flag to the
-engine, so `--list`, `--apply`, `--skill-target`, `--check`, `--refresh`, `--tui`
-and `--gui` work as they do without sources. Every keyword besides `config_path`,
+engine, so `--list`, `--search`, `--mcp`, `--apply`, `--skill-target`, `--check`,
+`--refresh`, `--tui` and `--gui` work as they do without sources. Every keyword besides `config_path`,
 `argv` and `default_root_name` goes to `run()`; `discovery_roots` and
 `pre_discovery` are the function's own to set and passing either raises
 `TypeError`.
