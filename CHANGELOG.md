@@ -7,6 +7,20 @@ Stability for what counts as the public surface.
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-12-22
+
+### Added
+- `--search WORDS` finds tools by task or name and prints, for each hit, where
+  it is installed and the commands that run and install it. `--json` prints the
+  same as JSON; without words it lists every tool in one line each. It clones
+  nothing and makes no network call.
+- `--mcp` serves that search to coding agents as an MCP server on stdin and
+  stdout, with one read-only tool, `search_tools`. It installs nothing and is
+  off until you register it. See README § Tool search for coding agents.
+
+### Changed
+- `--mcp` is no longer accepted as a short form of `--mcp-target`.
+
 ## [1.10.1] - 2026-12-20
 
 ### Fixed
