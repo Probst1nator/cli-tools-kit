@@ -235,3 +235,14 @@ def no_real_harnesses(tmp_path_factory: pytest.TempPathFactory,
         raise mcp_servers.McpError("tests do not run claude")
     monkeypatch.setattr(mcp_servers, "_claude", no_claude)
     return xdg
+
+
+def pytest_terminal_summary(terminalreporter) -> None:
+    """On GitHub, one annotation per failed test: readable without a sign-in, unlike the log."""
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        return
+    for report in terminalreporter.getreports("failed") + terminalreporter.getreports("error"):
+        crash = getattr(report.longrepr, "reprcrash", None)
+        text = f"{report.nodeid}: {crash.message if crash else report.longrepr}"[:1000]
+        text = text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        terminalreporter.write_line(f"::error::{text}")
