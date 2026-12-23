@@ -134,10 +134,14 @@ def test_a_record_with_a_control_character_or_surrogate(tmp_path: Path, engine, 
         ("Fine", "", "unknown.desktop", "")
 
 
-def test_a_skill_md_that_is_not_a_regular_file_or_is_huge(tmp_path: Path) -> None:
+@pytest.mark.skipif(os.name == "nt", reason="a named pipe in a folder exists only on POSIX")
+def test_a_skill_md_that_is_a_named_pipe_is_not_opened(tmp_path: Path) -> None:
     pipe = tmp_path / "pipe"
     os.mkfifo(pipe)
     assert install.skill_md_field(str(pipe), "description") is None   # would block on open
+
+
+def test_a_huge_skill_md_is_not_read_to_the_end(tmp_path: Path) -> None:
     big = tmp_path / "SKILL.md"
     big.write_text("---\nname: x\n" + "other: y\n" * 100000 + "description: late\n---\n",
                    encoding="utf-8")
