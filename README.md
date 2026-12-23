@@ -401,13 +401,19 @@ example:
 claude mcp add --scope user acme-tools -- python3 /abs/path/installer.py --mcp
 ```
 
+Register it through the path of an `installer.py`, not with `python3 -m`: `-m`
+also loads modules from the folder the client starts it in.
+
 A tool can also offer it as its MCP server with `mcp_name` and `mcp_command`
 (see PROTOCOL.md). With a sources file, the root has to be known: it is either
 stored in `installer.local.toml` or given with `--root DIR` in the command. A
 wrapper that calls `run()` itself has to pass `root_dir` or `discovery_roots`.
 Names and descriptions in an answer are the tool authors' text, not checked by
-the installer. On Windows the printed commands work in cmd.exe and Git Bash;
-PowerShell needs `& ` in front.
+the installer. A skill's description is searched only if a SKILL.md lies next to
+the tool's script or the skill is installed, so a tool's `desc` should name its
+tasks. On Windows the printed commands work in cmd.exe and Git Bash for paths
+that start with a drive letter and hold no `$` or backtick; network paths and
+those characters do not survive there. PowerShell needs `& ` in front.
 
 The screen calls the engine's `install_tool` / `remove_tool` / skill functions
 by name at run time, so a wrapper that replaced them (to run each tool in its

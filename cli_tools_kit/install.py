@@ -344,13 +344,22 @@ def _retire_after(tool: discovery.ToolEntry, ok: bool, out: str) -> Tuple[bool, 
 
 
 SKILL_FIELD_MAX = 4000   # characters of a folded value after which reading stops
+SKILL_FILE_MAX = 256 * 1024   # characters of a SKILL.md read in all
 
 
 def skill_md_field(path: str, field: str) -> Optional[str]:
     """One field of a SKILL.md's front matter as one line, or None without it."""
+    if not os.path.isfile(path):   # a named pipe would block the open for good
+        return None
     try:
         with open(path, "r", encoding="utf-8") as fh:
-            read = lambda: fh.readline(65536)   # noqa: E731 - a line can be huge
+            total = 0
+
+            def read() -> str:   # a line can be huge, and so can the front matter
+                nonlocal total
+                line = fh.readline(65536)
+                total += len(line)
+                return line if total <= SKILL_FILE_MAX else ""
             if read().strip() != "---":
                 return None
             value, size = None, 0

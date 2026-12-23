@@ -78,6 +78,7 @@ def test_requests_of_the_new_revision(found, method, params) -> None:
 @pytest.mark.parametrize("line, code", [
     (b"{nonsense", -32700),
     (b"\xff\xfe\x00", -32700),
+    (b"[" * 100000, -32700),   # nested deeper than the parser's limit
     (b"3", -32600),
     (b"[]", -32600),
     (b'[{"jsonrpc": "2.0", "id": 1, "method": "ping"}]', -32600),

@@ -9,6 +9,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor
 from typing import Dict, List, NamedTuple, Optional, Tuple
 
@@ -104,6 +105,11 @@ def _former_names(value) -> Tuple[str, ...]:
     return tuple(names)
 
 
+def _unsafe(text: str) -> bool:
+    """True for text with a control character (such as NUL) or a lone surrogate."""
+    return any(unicodedata.category(c) in ("Cc", "Cs") for c in text)
+
+
 def get_metadata_native(file_path: str, category: str) -> List[ToolEntry]:
     """
     Gets metadata by running the script with --advertise.
@@ -139,11 +145,12 @@ def get_metadata_native(file_path: str, category: str) -> List[ToolEntry]:
                     else:
                         tags = ["GUI", "Icon"]
 
-                # The fields that are used as strings: one of another type
-                # counts as not advertised, so it cannot break a list or search.
+                # The fields that are used as strings: one of another type, or
+                # with a control character or a lone surrogate, counts as not
+                # advertised, so it cannot break a list or search.
                 item = {k: v for k, v in item.items()
                         if k not in ("name", "alias", "desktop_file", "skill_name")
-                        or isinstance(v, str)}
+                        or (isinstance(v, str) and not _unsafe(v))}
 
                 # Alias is required if no Icon tag, except for a plugin row,
                 # which installs neither a shortcut nor an alias.

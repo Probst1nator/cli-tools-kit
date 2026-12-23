@@ -123,6 +123,27 @@ def test_windows_quotes_every_argument(arg: str, quoted: str) -> None:
     assert catalog._quote(arg) == quoted
 
 
+@pytest.mark.parametrize("bad", ["a\u0000b", "a\ud800b", "a\nb"])
+def test_a_record_with_a_control_character_or_surrogate(tmp_path: Path, engine, bad: str) -> None:
+    script = tmp_path / "bad.py"
+    script.write_text(
+        "import json\nprint(json.dumps([{'name': 'Fine', 'alias': %r, 'desktop_file': %r, "
+        "'skill_name': %r, 'tags': ['CLI']}]))\n" % (bad, bad, bad), encoding="utf-8")
+    [tool] = discovery.get_metadata_native(str(script), "")
+    assert (tool.name, tool.alias, tool.desktop_file, tool.skill_name) == \
+        ("Fine", "", "unknown.desktop", "")
+
+
+def test_a_skill_md_that_is_not_a_regular_file_or_is_huge(tmp_path: Path) -> None:
+    pipe = tmp_path / "pipe"
+    os.mkfifo(pipe)
+    assert install.skill_md_field(str(pipe), "description") is None   # would block on open
+    big = tmp_path / "SKILL.md"
+    big.write_text("---\nname: x\n" + "other: y\n" * 100000 + "description: late\n---\n",
+                   encoding="utf-8")
+    assert install.skill_md_field(str(big), "description") is None
+
+
 def test_a_record_with_fields_of_the_wrong_type(tmp_path: Path, engine) -> None:
     script = tmp_path / "bad.py"
     script.write_text(
@@ -210,6 +231,25 @@ def test_two_records_of_one_script_and_the_run_command(rows, tmp_path: Path) -> 
     assert command_words(hits["Second"]["run"]) == [sys.executable, script, "--video"]
     assert hits["Plug"]["run"] is None and hits["Listed"]["run"] is None
     assert hits["Listed"]["note"] == catalog.NOT_CHECKED
+
+
+def test_an_alias_of_the_same_name_for_another_script_is_not_the_run_command(
+        rows, tmp_path: Path) -> None:
+    script = str(tmp_path / "mine" / "main.py")
+    rows(_row("first", "Records audio", script_path=script, args=["--own"]))
+    _alias("first", str(tmp_path / "other" / "main.py"), "--theirs")
+    [hit] = catalog.search("records")["hits"]
+    assert command_words(hit["run"]) == [sys.executable, script, "--own"]
+
+
+def test_a_listed_repo_that_apply_would_not_pick_gets_no_install_command(rows) -> None:
+    rows(_row("alpha", "thing one"),
+         _row("fine", "thing two", name="Fine", source_repo="Fine"),
+         _row("big", "thing three", name="Big", source_repo="ALL"),
+         _row("twin", "thing four", name="Twin", source_repo="Alpha"))
+    hits = {hit["name"]: hit for hit in catalog.search("thing")["hits"]}
+    assert hits["Fine"]["install"] is not None
+    assert hits["Big"]["install"] is None and hits["Twin"]["install"] is None
 
 
 @pytest.mark.parametrize("root", [False, True])

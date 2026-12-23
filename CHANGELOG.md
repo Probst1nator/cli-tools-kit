@@ -23,8 +23,9 @@ Stability for what counts as the public surface.
 
 ### Fixed
 - An `--advertise` record with a `name`, `alias`, `desktop_file` or
-  `skill_name` that is not a string no longer breaks listing or searching; the
-  field counts as not advertised.
+  `skill_name` that is not a string, or that holds a control character or a
+  lone surrogate, no longer breaks listing or searching; the field counts as
+  not advertised.
 
 ## [1.10.1] - 2026-12-20
 

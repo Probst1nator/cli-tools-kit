@@ -141,10 +141,16 @@ def _installer_argv() -> Optional[List[str]]:
     return [sys.executable, "-m", "cli_tools_kit", "install", str(config)]
 
 
-def _install_command(tool: discovery.ToolEntry) -> Optional[str]:
+def _install_command(tool: discovery.ToolEntry,
+                     tools: Optional[List[discovery.ToolEntry]] = None) -> Optional[str]:
     argv = _installer_argv()
     if argv is None:
         return None
+    from . import tui_installer
+    if tool.source_repo and (tool.source_repo.strip().lower() == "all" or any(
+            not other.source_repo and tui_installer._matches(other, tool.source_repo)
+            for other in tools or ())):
+        return None   # --apply would install "all" or another row, not this repo
     if state.REPOS is not None:   # sources.run_installer: the clone root is an argument
         argv += ["--root", str(state.REPOS.root)]
     stem = os.path.splitext(tool.desktop_file)[0]
@@ -193,10 +199,11 @@ def _line(tool: discovery.ToolEntry, where: dict) -> str:
     return f"[{mark}] {clean_text(name, 60)}{note}: {clean_text(tool.description, LINE_MAX)}"
 
 
-def _hit(tool: discovery.ToolEntry, where: dict) -> dict:
+def _hit(tool: discovery.ToolEntry, where: dict,
+         tools: Optional[List[discovery.ToolEntry]] = None) -> dict:
     hit = {"name": clean_text(tool.name, 80), "alias": clean_text(tool.alias, 60),
            "does": clean_text(tool.description, DOES_MAX), "installed": where,
-           "run": _run_command(tool), "install": _install_command(tool)}
+           "run": _run_command(tool), "install": _install_command(tool, tools)}
     if tool.source_repo:
         hit["note"] = NOT_CHECKED
     return hit
@@ -211,8 +218,8 @@ def search(query: str = "", installed: str = "any", limit: int = 8) -> dict:
     if state.REPOS is not None:
         state.REPOS.reload()   # a server outlives an install in another process
     harnesses = _Host()
-    rows = [(tool, harnesses.installed(tool))
-            for tool in discovery.discover_tools(run_pre=False)]
+    tools = discovery.discover_tools(run_pre=False)
+    rows = [(tool, harnesses.installed(tool)) for tool in tools]
     rows = [(tool, where) for tool, where in rows if _wanted(where, installed)]
     found = _rank(query, [
         {"name": f"{t.name} {t.alias} {t.skill_name}",
@@ -220,7 +227,7 @@ def search(query: str = "", installed: str = "any", limit: int = 8) -> dict:
          "skill": _skill_description(t)} for t, _ in rows]) if query.strip() else []
     result: dict = {"total": len(rows), "matched": len(found)}
     if found:
-        result["hits"] = [_hit(*rows[i]) for i in found[:min(max(limit, 1), LIMIT_MAX)]]
+        result["hits"] = [_hit(*rows[i], tools) for i in found[:min(max(limit, 1), LIMIT_MAX)]]
         return result
     result["all"] = [_line(*row) for row in rows[:LIST_MAX]]
     return result

@@ -276,6 +276,14 @@ def test_the_login_check_never_starts_claude(engine, fake_claude, monkeypatch):
     assert engine.cli_check() == 0
 
 
+def test_cached_enabled_ignores_a_project_scope_entry(fake_claude, sandbox_home, monkeypatch):
+    seed, _calls = fake_claude
+    seed([{"id": "clawd@clawd", "scope": "project", "enabled": True}])
+    assert not plugins.is_enabled("clawd@clawd")
+    monkeypatch.setattr(plugins, "_cache", {})                 # a new process
+    assert plugins.cached_enabled("clawd@clawd") is False
+
+
 def test_cached_enabled_reads_only_the_saved_listing(fake_claude, sandbox_home, monkeypatch):
     seed, calls = fake_claude
     assert plugins.cached_enabled("clawd@clawd") is False      # no plugin file

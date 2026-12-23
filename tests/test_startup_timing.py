@@ -111,7 +111,8 @@ def test_benchmark_fails_when_a_run_reports_nothing(capsys: pytest.CaptureFixtur
     assert "wrote no timings" in capsys.readouterr().err
 
 
-@pytest.mark.parametrize("flag", [["--apply", "all"], ["--refresh"], ["--tui"], ["--uninstall-all"]])
+@pytest.mark.parametrize("flag", [["--apply", "all"], ["--refresh"], ["--tui"], ["--uninstall-all"],
+                                  ["--search", "x"]])
 def test_startup_time_refuses_an_action_flag(flag, monkeypatch: pytest.MonkeyPatch,
                                              capsys: pytest.CaptureFixture) -> None:
     """Every measured run would repeat the action, so the parser stops first."""
